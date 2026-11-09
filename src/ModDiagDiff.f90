@@ -146,11 +146,9 @@ contains
 !  diffusion in Q2.
 ! ************************************************************************
   subroutine diffuse_Q2
-  use ModConst, only: e_mass=>cElectronMass,&
-                      EM_speed=>cLightSpeed,&
-                      echarge=>cElectronCharge
+  use ModConst, only: cLightSpeed, cElectronCharge
   use ModCimiPlanet, only: ijs=>nspec,&
-                           NameSpeciesExtension_I
+                           NameSpeciesExtension_I,amu_I
   use ModCimiGrid, only: ir=>np,ip=>nt,ik=>nk
   use ModCimiInitialize, only: xjac
   use ModCimi, only: f2,dt
@@ -182,7 +180,8 @@ contains
 !(2) Determine dU_Q2
   dU_Q2=log(VarQ(2)/VarQ(1))
   jac0=dt/dU_Q2/dU_Q2
-  E0=e_mass*EM_speed**2/echarge*1.e-3 ! in keV
+  E0=1.673e-27*amu_I(nel)*cLightSpeed*cLightSpeed &
+                       /1000./cElectronCharge
   E02=2.*E0
 
   do j=MinLonPar,MaxLonPar    ! start of j
@@ -296,9 +295,6 @@ contains
   use ModCimiPlanet, only: re_m,&
                            ijs=>nspec,&
                            NameSpeciesExtension_I
-  use ModConst, only: e_mass=>cElectronMass,&
-                      EM_speed=>cLightSpeed,&
-                      echarge=>cElectronCharge
   use ModCimiGrid, only: ir=>np,ip=>nt,ik=>nk
   use ModCimiInitialize, only: xjac,xk
   use ModCimi, only: f2,dt
@@ -1370,11 +1366,12 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
 !  Routine maps PSD to fixed grids of (K,V) from (K,Q)
 !*****************************************************************************
   subroutine mapPSDtoE
+  use ModConst, only: cLightSpeed, cElectronCharge
   use ModCimiPlanet, only: ijs=>nspec,&   ! ns=ijs
-                           NameSpeciesExtension_I
+                           NameSpeciesExtension_I,amu_I
   use ModCimiGrid, only: ir=>np,ip=>nt,iw=>nm,ik=>nk,&
                          MinLonPar,MaxLonPar
-  use ModCimiInitialize, only: xjac
+  use ModCimiInitialize, only: xjac,xmm
   use CIMI_waves, only: UseChorus, UseHiss,&
                      CHpower,HIpower  
   use ModCimiTrace, only: iba,y=>sinA,ekev
@@ -1383,17 +1380,24 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
   !!use diagDiffCoef, only: iq,E_Q2K,PSD_Q,iLpp
   implicit none
 
-  real ekev0,dPSD
-  !real,dimension(iq) :: logPSD,logPSD0,EQ,logEQ,b,c,d,dPSD_Q
-  !real,dimension(iq) :: logPSD,EQ,logEQ,b,c,d
+  real dPSD,E0,E02,MperP2
   real,dimension(iq) :: EQ,dPSD_Q
-  integer n,i,j,k,m,nel,kk
+  real :: EdgeQ_I(0:iq), dPSD_E(iw), EdgeM_I(0:iw)
+  integer n,i,j,k,m,nel
   logical DoMapping
 
-!(1) Find the "n" corresponds to electrons, nel 
   nel=0
   do n=1,ijs
      if (NameSpeciesExtension_I(n).eq.'_e') nel=n
+  enddo
+
+  E0=1.673e-27*amu_I(nel)*cLightSpeed*cLightSpeed &
+                       /1000./cElectronCharge ! in keV
+  E02=2.*E0
+
+  ! Calculate edges of M cells for conservative remapping from Q2 to M
+  do k=0,iw
+     EdgeM_I(k)=sqrt(xmm(k,nel)*xmm(k+1,nel))**1.5
   enddo
 
   do j=MinLonPar,MaxLonPar
@@ -1410,78 +1414,23 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
         endif
         if (DoMapping) then
            do m=1,ik
-!(1) map PSD to fixed E grids for chorus L>Lpp
               EQ(:)=E_Q2K(i,j,1:iq,m) ! Energy gridpoints in Q1Q2 space
-              ! where(EQ(:).ge.1.e-50) logEQ(:)=log(EQ)
-              ! where(EQ(:).lt.1.e-50) logEQ(:)=-50.   
-              !logPSD(:)=log(PSD_Q(i,j,1:iq,m))
-              !logPSD(:)=-50.
-              ! where(PSD_Q(i,j,:,m).ge.1.e-50)logPSD(:)=log(PSD_Q(i,j,1:iq,m))
-              ! where(PSD_Q(i,j,:,m).lt.1.e-50)logPSD(:)=-50.
-              !call spline (logEQ, logPSD, b, c, d, iq, 'mapPSDtoE')
-              !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-            !Ratio
-              ! where(PSD_Qcopy(i,j,:,m).ge.1.e-50)logPSD0(:)=log(PSD_Qcopy(i,j,1:iq,m))
-              ! where(PSD_Qcopy(i,j,:,m).lt.1.e-50)logPSD0(:)=-50.
-              ! logPSD_Q_ratio(:) = logPSD(:)-logPSD0(:)
-              ! call spline (logEQ, logPSD_Q_ratio, b, c, d, iq, 'mapPSDtoE')
-              !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-              !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-            !Difference
-              ! Compute the difference between the PSD since we did diffusion
+              ! Change of PSD due to diffusion in (Q1,Q2)
               dPSD_Q(:) = PSD_Q(i,j,1:iq,m)-PSD_Qcopy(i,j,1:iq,m)
-              !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+              !(1) Conservative remapping of dPSD from Q2 cells to M cells.
+              ! Put's remapped values into dPSD_E 
+              MperP2=xmm(iw,nel)/(ekev(i,j,iw,m,nel)*(ekev(i,j,iw,m,nel)+E02))
+              call calc_q_edges(EQ,iq,E02,MperP2,EdgeQ_I)
+              call conservative_remap(iq,EdgeQ_I,dPSD_Q,iw,EdgeM_I,dPSD_E)
+
               do k=2,iw    ! keep PSD(k=1) unchanged during mapping
-                 ekev0=ekev(i,j,k,m,nel) ! Energy gridpoints in M K space
-                 ! If the M/K energy is within the Q1Q2 energy range
-                 if (ekev0.ge.EQ(1).and.ekeV0.le.EQ(iq)) then
-                    ! logEkeV=log(ekev0)
-                    ! call locate1(EQ,iq,ekev0,kk,'mapPSDtoE')
-                    ! dE=logEkeV-logEQ(kk)
-                    ! dE2=dE*dE
-                    !logPSD1=logPSD(kk)+b(kk)*dE+c(kk)*dE2+d(kk)*dE2*dE
-                    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-                  !Ratio
-                    ! logPSD_ratio1=logPSD_Q_ratio(kk)+b(kk)*dE+c(kk)*dE2+d(kk)*dE2*dE
-                    ! If the result would create a new extrema in the PSD curve
-                    ! if (logPSD_ratio1.lt.min(logPSD_Q_ratio(kk),logPSD_Q_ratio(kk+1)).or.&
-                    !     logPSD_ratio1.gt.max(logPSD_Q_ratio(kk),logPSD_Q_ratio(kk+1))) &
-                       ! Instead, linearly interpolate the point
-                    ! call lintp(EQ,PSD_Q(i,j,:,m)/PSD_Qcopy(i,j,:,m),iq,ekev0,PSD_ratio1,&
-                    !                'mapPSDtoE')
-                    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-                    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-                  !Ddifference
-                    ! Interpolate the dPSD height in the M/K coordinates
-                    call lintp(EQ,dPSD_Q,iq,ekev0,dPSD,'mapPSDtoE')
-                    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-                    ! If the result would create a new extrema in the PSD curve
-                    ! if (logPSD1.lt.min(logPSD(kk),logPSD(kk+1)).or.&
-                    !     logPSD1.gt.max(logPSD(kk),logPSD(kk+1))) &
-                    !   ! Instead, linearly interpolate the point
-                    !    call lintp(logEQ,logPSD,iq,logEkeV,logPSD1,&
-                    !               'mapPSDtoE')
-
-                    !!f2(i,j,k,m,nel)=exp(logPSD1)*xjac(i,k,m,nel)
-                    !f2(i,j,k,m,nel)=exp(logPSD1)*xjac(i,k,nel) 
-!(1) use the PSD change difference to update f2
-                    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-                  !Ratio
-                    ! f2(i,j,k,m,nel) = PSDcopy(i,j,k,m)*PSD_ratio1*xjac(i,k,nel)
-                    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
-                    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-                  !Difference
-                    if ((PSDcopy(i,j,k,m)+dPSD).lt.1.e-60) then
-                       f2(i,j,k,m,nel) = 1.e-60*xjac(i,k,nel)
-                    else
-                       f2(i,j,k,m,nel) = (PSDcopy(i,j,k,m)+dPSD)*xjac(i,k,nel)
-                    endif
-                    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-
+                 dPSD=dPSD_E(k)
+                 if (dPSD.eq.0.) CYCLE
+                 if ((PSDcopy(i,j,k,m)+dPSD).lt.1.e-60) then
+                    f2(i,j,k,m,nel) = 1.e-60*xjac(i,k,nel)
+                 else
+                    f2(i,j,k,m,nel) = (PSDcopy(i,j,k,m)+dPSD)*xjac(i,k,nel)
                  endif
               enddo      ! end of k
            enddo         ! end of m
@@ -1490,6 +1439,69 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
   enddo               ! end of j
                     
   end subroutine mapPSDtoE
+
+
+!*****************************************************************************
+!                           calc_q_edges
+!  Calculate the edges of the Q2 cells for conservative remapping to M cells.
+!*****************************************************************************
+  subroutine calc_q_edges(E,n,E02,MperP2,Edge_I)
+  implicit none
+
+  integer,intent(in) :: n
+  real,intent(in)    :: E(n), E02, MperP2 ! nodes, 2*rest energy [keV], M/p^2
+  real,intent(out)   :: Edge_I(0:n)
+  real :: EdgeE(0:n)
+  integer :: k
+
+  do k=1,n-1
+     EdgeE(k)=sqrt(E(k)*E(k+1))
+  enddo
+  EdgeE(0)=E(1)*E(1)/EdgeE(1)
+  EdgeE(n)=E(n)*E(n)/EdgeE(n-1)
+  Edge_I(0:n)=sqrt((MperP2*EdgeE(0:n)*(EdgeE(0:n)+E02))**3)
+
+  end subroutine calc_q_edges
+
+
+!*****************************************************************************
+!                           conservative_remap
+!  First order conservative remapping of a quantity from one grid to another. 
+!  Target quantity is obtained by the amount of overlap between the source and
+!  target cells. Any particles outside the target grid are lost.
+!*****************************************************************************
+  subroutine conservative_remap(nSource,EdgeSource_I,ValueSource_I,nTarget,&
+   EdgeTarget_I,ValueTarget_I)
+  implicit none
+
+  integer,intent(in) :: nSource,nTarget
+  real,intent(in)    :: EdgeSource_I(0:nSource),ValueSource_I(nSource),&
+                        EdgeTarget_I(0:nTarget)
+  real,intent(out)   :: ValueTarget_I(nTarget)
+  real :: EdgeLow,EdgeHigh   ! bounds of the overlap of the current two cells
+  integer :: iSource,iTarget
+  !--------------------------------------------------------------------------
+  ValueTarget_I=0.
+  iSource=1
+  iTarget=1
+  do while (iSource.le.nSource .and. iTarget.le.nTarget)
+     EdgeLow=max(EdgeSource_I(iSource-1),EdgeTarget_I(iTarget-1))
+     EdgeHigh=min(EdgeSource_I(iSource),  EdgeTarget_I(iTarget))
+     if (EdgeHigh.gt.EdgeLow) ValueTarget_I(iTarget)=ValueTarget_I(iTarget) &
+          +ValueSource_I(iSource)*(EdgeHigh-EdgeLow)
+     ! advance whichever cell ends first
+     if (EdgeSource_I(iSource).lt.EdgeTarget_I(iTarget)) then
+        iSource=iSource+1
+     else
+        iTarget=iTarget+1
+     endif
+  enddo
+  do iTarget=1,nTarget
+     ValueTarget_I(iTarget)=ValueTarget_I(iTarget) &
+          /(EdgeTarget_I(iTarget)-EdgeTarget_I(iTarget-1))
+  enddo
+
+  end subroutine conservative_remap
 
 
 !*****************************************************************************
@@ -1903,7 +1915,8 @@ end subroutine spline
 !*****************************************************************************
   subroutine init_PSD_for_diff_test(iChorMltLoc,iHissMltLoc,D0,xjac)
   use ModNumConst, ONLY: cPi
-  use ModCimiPlanet, ONLY: nspec
+  use ModConst, ONLY: cLightSpeed, cElectronCharge
+  use ModCimiPlanet, ONLY: nspec, amu_I, NameSpeciesExtension_I
   use ModCimiGrid, ONLY: nm
   use ModCimi, ONLY: f2, MinLonPar, MaxLonPar
   use ModCimiTrace, ONLY: sinA
@@ -1914,7 +1927,7 @@ end subroutine spline
                         iHissMltLoc    !   "       "   hiss wave test
   real,intent(in) :: D0,xjac(ir,nm,nspec)
   integer m,&  ! varK index
-          n,i,j,k,&
+          n,i,j,k,nel,&
           iChorLatLoc,&
           iHissLatLoc
   real :: c1 = 1.38, &
@@ -1922,7 +1935,14 @@ end subroutine spline
           c3,c4,&
           sinAc,sinAh,&
           Emin,Emax,E1,Xmin,Xmax,X1,DEE0,&
-          E0=510.99895000        ! electron rest mass in keV
+          E0                     ! electron rest energy in keV
+
+  nel=0
+  do n=1,nspec
+     if (NameSpeciesExtension_I(n).eq.'_e') nel=n
+  enddo
+  E0=1.673e-27*amu_I(nel)*cLightSpeed*cLightSpeed &
+                       /1000./cElectronCharge
 
   call test_plasmasphere 
   call find_loc_plasmapause
@@ -2014,6 +2034,8 @@ end subroutine spline
 !*****************************************************************************
   subroutine calc_Dcoef_for_diff_test(iChorMltLoc,iHissMltLoc,D0)
   use ModNumConst,    ONLY: cDegToRad
+  use ModConst, ONLY: cLightSpeed, cElectronCharge
+  use ModCimiPlanet, ONLY: nspec, amu_I, NameSpeciesExtension_I
   use CIMI_waves, ONLY: cDaa,cDaE,cDEE,&
                          hDaa,hDaE,hDEE,&
                          CHpower,HIpower,&
@@ -2026,14 +2048,22 @@ end subroutine spline
   real,intent(in) :: D0
 
   integer m,&  ! varK index
-          k    ! varQ index
+          k,&  ! varQ index
+          n,nel
   integer iChorLatLoc  ,&
           iHissLatLoc
   real :: c1 = 1.38, &
           c2 = 0.32, &
-          E0=510.99895000       ! electron rest mass in keV
+          E0                    ! electron rest energy in keV
   real y,sin2A,Daa0,Daa,cPo,hPo,&
        E1,DEE0,DEE,dXdE
+
+  nel=0
+  do n=1,nspec
+     if (NameSpeciesExtension_I(n).eq.'_e') nel=n
+  enddo
+  E0=1.673e-27*amu_I(nel)*cLightSpeed*cLightSpeed &
+                       /1000./cElectronCharge
 
   ! set all diff coef. and wave power zero
   Dqq1K(:,:,:,:)=0.
