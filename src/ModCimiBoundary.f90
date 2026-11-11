@@ -442,7 +442,7 @@ contains
   ! Input: nspec,np,nt,nm,nk,iba,irm,amu,xjac,Den_CI,Temp_CI,vel
   ! Output: fb
 
-  use ModGmCimi, ONLY:  Temp_CI, Temppar_CI
+  use ModGmCimi, ONLY:  Temp_CI, Temppar_CI, UsePeGm
   use ModCimi,        ONLY: MinLon,MaxLon, f2, fb
   use ModCimiTrace,  ONLY: sinA,ekev,iw2,pp, iba, irm, vel, bo
   use ModCimiUtil,     ONLY: ln_gamma
@@ -481,7 +481,7 @@ contains
   fb(MinLonPar:MaxLonPar,1:nm,1:nk,1:nspec)=0.
   do n=1,nspec
      e_min=0.
-     if (n==nspec) e_min=0.5*energy(1,n)
+     if (n==nspec .and. .not. UsePeGm) e_min=0.5*energy(1,n)
      xmass=amu_I(n)*1.673e-27
      chmass=1.6e-19/xmass
      do j=MinLonPar,MaxLonPar
