@@ -71,7 +71,7 @@ module ModDiagDiff
   
   
   ! Variables  
-  integer,parameter :: iq=80
+  integer,parameter :: iq=100
   real :: VarQ(0:iq+1)
   real, public :: Eq(0:iq+1)
   real, allocatable, dimension (:,:,:,:):: E_Q2c,E_Q2h,&
@@ -577,7 +577,7 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
   subroutine calc_DQQ
   use ModNumConst, only: pi=>cPi
   use ModCimiGrid, only: ir=>np,ip=>nt,ik=>nk,&
-                         iProc
+                         iProc, MinIonEnergy, MaxIonEnergy, ElectronGridRatio
   use CIMI_waves, only:  icL,icfpefce,icEnergy,icPa,&
                          ihL,ihfpefce,ihEnergy,ihPa,&
                          UseChorus, UseHiss,TypeChorus,TypeHiss,&
@@ -595,8 +595,8 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
   integer j,k,m,k1,k2
 
 !(1) Set variable Q2
-   Qmin=1.      ! at k = 1  
-   Qmax=1.e4    ! at k = iq+1
+   Qmin=MinIonEnergy*ElectronGridRatio*0.1  
+   Qmax=MaxIonEnergy*ElectronGridRatio*10 
    rQ=10.**(log10(Qmax/Qmin)/iq)
    VarQ(0)=Qmin/rQ
    do k=1,iq+1
