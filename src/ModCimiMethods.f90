@@ -134,6 +134,7 @@ subroutine cimi_run(delta_t)
   call timing_start('cimi_fieldpara')
   call fieldpara(Time,dt,cLightSpeed,cElectronCharge,xlat,xmlt,phi,xk,&
        IsRestart)
+  call set_energy_bin
   call timing_stop('cimi_fieldpara')
 
   if(UseFLC) then
@@ -2342,6 +2343,48 @@ subroutine calc_rbsumlocal(iSpecies)
 
 end subroutine calc_rbsumlocal
 !==============================================================================
+subroutine set_energy_bin
+
+  ! Find the energy bin each grid point fits into 
+  use ModCimi,       ONLY: Ebound, iEnergyBin_CIIV
+  use ModCimiTrace,  ONLY: ekev
+  use ModCimiGrid,   ONLY: MinLonPar, MaxLonPar, &
+       ip => np, im => nm, ik => nk, je => neng
+  use ModCimiPlanet, ONLY: nspec
+
+  implicit none
+
+  real:: gride1(0:je+1), ekev1
+  integer:: n, i, j, k, m, kk
+  !----------------------------------------------------------------------------
+  if (.not.allocated(iEnergyBin_CIIV)) &
+       allocate(iEnergyBin_CIIV(ip,MinLonPar:MaxLonPar,im,ik,nspec))
+
+  gride1(0)=0.
+  gride1(je+1)=1.e10
+  do n=1,nspec
+     gride1(1:je)=Ebound(1:je,n)
+     do k=1,ik
+        do m=1,im
+           do j=MinLonPar,MaxLonPar
+              do i=1,ip
+                 ekev1=ekev(i,j,m,k,n)
+                 iEnergyBin_CIIV(i,j,m,k,n)=0
+                 do kk=1,je+1
+                    if ( ekev1 > gride1(kk-1) .and. &
+                         ekev1 <= gride1(kk) ) then
+                       iEnergyBin_CIIV(i,j,m,k,n)=kk
+                       EXIT
+                    endif
+                 enddo
+              enddo
+           enddo
+        enddo
+     enddo
+  enddo
+
+end subroutine set_energy_bin
+!==============================================================================
 subroutine sume_cimi(OperatorName)
 
   ! Update rbsum and xle
@@ -2360,7 +2403,8 @@ subroutine sume_cimi(OperatorName)
        rcsum => rcsumLocal, rcsumGlobal, &
        xle => eChangeOperator_CIIV, ple => pChangeOperator_CIIV, &
        eChangeGlobal, eChangeLocal, &
-       esum => eTimeAccumult_CII, psum => pTimeAccumult_CII
+       esum => eTimeAccumult_CII, psum => pTimeAccumult_CII, &
+       iEnergyBin_CIIV
   use ModCimiTrace, 	ONLY: iba, ekev, ro, iw2
   use ModCimiGrid,   	ONLY: &
        nProc, iProc, iComm, MinLonPar, MaxLonPar, d4Element_C, &
@@ -2394,10 +2438,10 @@ subroutine sume_cimi(OperatorName)
      psum(1:ip,MinLonPar:MaxLonPar,1:je+2,n)=0.
      gride1(1:je)=Ebound(1:je,n)
 
-     do j=MinLonPar,MaxLonPar
-        do i=1,iba(j)
-           do k=1,ik
-              do m=1,iw2(k,n)
+     do k=1,ik
+        do m=1,iw2(k,n)
+           do j=MinLonPar,MaxLonPar
+              do i=1,iba(j)
                  ekev1=ekev(i,j,m,k,n)
                  weight=d4Element_C(i,m,k,n)*f2(i,j,m,k,n)
                  weighte=ekev1*weight
@@ -2405,18 +2449,19 @@ subroutine sume_cimi(OperatorName)
                  esum(i,j,je+2,n)=esum(i,j,je+2,n)+weighte
                  rbsum(n)=rbsum(n)+weighte
                  if (ro(i,j) <= 6.6) rcsum(n)=rcsum(n)+weighte
-                 kkloop: do kk=1,je+1
-                    if ( ekev1 > gride1(kk-1) .and. &
-                         ekev1 <= gride1(kk) ) then
-                       psum(i,j,kk,n)=psum(i,j,kk,n)+weight
-                       esum(i,j,kk,n)=esum(i,j,kk,n)+weighte
-                       EXIT kkloop
-                    endif
-                 enddo kkloop
+                 kk=iEnergyBin_CIIV(i,j,m,k,n)
+                 if (kk > 0) then
+                    psum(i,j,kk,n)=psum(i,j,kk,n)+weight
+                    esum(i,j,kk,n)=esum(i,j,kk,n)+weighte
+                 endif
               enddo
            enddo
+        enddo
+     enddo
 
-           do kk=1,je+2
+     do kk=1,je+2
+        do j=MinLonPar,MaxLonPar
+           do i=1,iba(j)
               dee = esum(i,j,kk,n) - e0(i,j,kk)
               xle(i,j,kk,OperatorName,n) = &
                    xle(i,j,kk,OperatorName,n) + dee
@@ -2424,13 +2469,16 @@ subroutine sume_cimi(OperatorName)
               ple(i,j,kk,OperatorName,n) = &
                    ple(i,j,kk,OperatorName,n) + dpe
            enddo
+        enddo
+     enddo
 
+     do j=MinLonPar,MaxLonPar
+        do i=1,iba(j)
            eChangeLocal(OperatorName, n) = &
                 eChangeLocal(OperatorName, n) + &
                 xle(i,j,je+2,OperatorName,n)
-
-        enddo                ! end of do i=1,iba(j)
-     enddo                   ! end of do j=MinLonPar,MaxLonPar
+        enddo
+     enddo
 
      if (nProc > 1) then
 

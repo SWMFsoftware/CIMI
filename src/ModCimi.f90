@@ -28,6 +28,7 @@ Module ModCimi
        eChangeOperator_CIIV(:,:,:,:,:), pChangeOperator_CIIV(:,:,:,:,:)
   real, allocatable :: eChangeLocal(:,:), eChangeGlobal(:,:)
   real, allocatable :: eTimeAccumult_CII(:,:,:,:), pTimeAccumult_CII(:,:,:,:)
+  integer, allocatable :: iEnergyBin_CIIV(:,:,:,:,:)
   real, allocatable :: energy(:,:), Ebound(:,:), delE(:,:)
   real, allocatable :: &
        preF(:,:,:,:), preP(:,:,:,:), Eje1(:,:,:) ! precipitation output
