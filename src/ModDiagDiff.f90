@@ -85,6 +85,20 @@ module ModDiagDiff
   integer, allocatable :: iLpp(:)
   ! true = hiss, false = chorus
   logical, allocatable :: IsPlasmasphere_C(:,:)
+
+  ! Things that can be set once per fieldpara:
+  ! Remapping weights
+  integer, allocatable :: kRangeMapQ_IIC(:,:,:,:), iBracketMapQ_IIC(:,:,:,:)
+  real, allocatable :: WeightMapQLow_IIC(:,:,:,:), WeightMapQHigh_IIC(:,:,:,:),&
+       DeltaMapQ_IIC(:,:,:,:)
+  ! Conservative remapping weights
+  integer, parameter :: nOverlapMax = iq+iw
+  integer, allocatable :: nOverlapMapE_IC(:,:,:), &
+       iSourceMapE_IIC(:,:,:,:), iTargetMapE_IIC(:,:,:,:)
+  real, allocatable :: OverlapMapE_IIC(:,:,:,:)
+  ! diffuse_Q2: Jacobian G_Q2; diffuse_Q1: G_a, dK/da/K and G_Q1
+  real, allocatable :: GQ2_IIC(:,:,:,:), Ga_IC(:,:,:), dKdaK_IC(:,:,:), &
+       GQ1_IC(:,:,:)
   
   logical :: UsePitchAngleDiffusionTest=.false.,&
              UseEnergyDiffusionTest=.false.  
@@ -107,6 +121,18 @@ contains
          IsPlasmasphere_C(ir,MinLon:MaxLon) )
     IsPlasmasphere_C = .false.
     iLpp = 0
+
+    allocate(kRangeMapQ_IIC(2,ik,ir,MinLon:MaxLon), &
+         iBracketMapQ_IIC(iq,ik,ir,MinLon:MaxLon), &
+         WeightMapQLow_IIC(iq,ik,ir,MinLon:MaxLon), &
+         WeightMapQHigh_IIC(iq,ik,ir,MinLon:MaxLon), &
+         DeltaMapQ_IIC(iq,ik,ir,MinLon:MaxLon), &
+         nOverlapMapE_IC(ik,ir,MinLon:MaxLon), &
+         iSourceMapE_IIC(nOverlapMax,ik,ir,MinLon:MaxLon), &
+         iTargetMapE_IIC(nOverlapMax,ik,ir,MinLon:MaxLon), &
+         OverlapMapE_IIC(nOverlapMax,ik,ir,MinLon:MaxLon), &
+         GQ2_IIC(iq,ik,ir,MinLon:MaxLon), Ga_IC(0:ik+1,ir,MinLon:MaxLon), &
+         dKdaK_IC(0:ik+1,ir,MinLon:MaxLon), GQ1_IC(0:ik+1,ir,MinLon:MaxLon))
     
   end subroutine init_diag_diff
 
@@ -161,7 +187,7 @@ contains
   !!                        icfpefce0,ihfpefce0,iLpp
   implicit none
 
-  real,dimension(iq,ik) :: Dqq2,dQ2dE,E1,PSD
+  real,dimension(iq,ik) :: Dqq2,PSD
   real,dimension(iq) :: G_Q2,Dqq2m,Dqq2g
   real,dimension(iq) :: b1,b2,b3,b4,fnew
   real dU_Q2,jac0,E0,E02,ompe1,Po
@@ -216,12 +242,10 @@ contains
         if (Po.le.0.) DoDiff=.False.
         if (DoDiff) then
            Dqq2(1:iq,1:ik)=Dqq2K(i,j,1:iq,1:ik)*Po
-           dQ2dE(1:iq,1:ik)=dQ2dEK(i,j,1:iq,1:ik)
-           E1(1:iq,1:ik)=E_Q2K(i,j,1:iq,1:ik)
            PSD(1:iq,1:ik)=PSD_Q(i,j,1:iq,1:ik)
            do m=1,ik      ! start of m
 !(5) calulate Jacobian G_Q2
-              G_Q2(:)=(E1(:,m)+E0)*sqrt(E1(:,m)*(E1(:,m)+E02))/dQ2dE(:,m)*VarQ(1:iq)
+              G_Q2(:)=GQ2_IIC(:,m,i,j) 
 !(6) calculate Dq2q2 at each mid-grid point
               Dqq2g(:)=Dqq2(:,m)*G_Q2(:)
               do k=1,iq-1   ! start of k
@@ -268,9 +292,9 @@ contains
                     write(*,*) ' G_Q2(t)'
                     write(*,'(1p10E11.3)') G_Q2(:)
                     write(*,*) ' dQ2/dE(t)'
-                    write(*,'(1p10E11.3)') dQ2dE(:,m)
+                    write(*,'(1p10E11.3)') dQ2dEK(i,j,1:iq,m)
                     write(*,*) ' E(t) for const. Q2'
-                    write(*,'(1p10E11.3)') E1(:,m)
+                    write(*,'(1p10E11.3)') E_Q2K(i,j,1:iq,m)
                     call CON_stop('IM: CIMI dies in diffuse_Q2')
                  endif
               enddo       ! end of k
@@ -341,7 +365,7 @@ contains
              Po=CHpower(i,j)/Cpower0
            end select
            DoDiff=.True.
-        else if (UseHiss) then
+        else if (IsPlasmasphere_C(i,j).and.UseHiss) then
 !(4) inside plasmasphere
            select case(TypeHiss)
            case('UCLA')
@@ -361,21 +385,10 @@ contains
         if (DoDiff) then
            Daa1(1:iq,0:ik+1)=Dqq1K(i,j,1:iq,0:ik+1)*Po
            PSD(1:iq,1:ik)=PSD_Q(i,j,1:iq,1:ik)
-!(5) calulate Jacobian G_Q1
-           bm1(1:ik)=bm(i,j,1:ik)
-           bm1(0)=bo(i,j)/y(i,j,0)**2
-           bm1(ik+1)=bo(i,j)/y(i,j,ik+1)**2
-           do m=0,ik+1
-              sina=y(i,j,m)
-              cosa=sqrt(1.-sina*sina)
-              G_a(m)=tya(i,j,m)*sina*cosa                            ! T(a0)sin2a0/2
-              ! note: Tya is normalized in 1/4 bounce versus
-              !       VarK or si is in 1/2 bounce.
-              !write(*,*) 'ro(i,j),bm1(m),cosa,sina,tya(i,j,m),VarK(m)',ro(i,j),bm1(m),cosa,sina,tya(i,j,m),VarK(m)
-              dKda_K(m)=2.*ro(i,j)*sqrt(bm1(m)) &
-                       *cosa/sina*tya(i,j,m)/VarK(m) ! -dK/da/K
-              G_Q1(m)=G_a(m)/dKda_K(m)
-           enddo
+!(5) Jacobian G_Q1, cached by set_diag_diff_cache
+           G_a(:)=Ga_IC(:,i,j)
+           dKda_K(:)=dKdaK_IC(:,i,j)
+           G_Q1(:)=GQ1_IC(:,i,j)
            do k=1,iq        ! start of k
 !(6) calculate Dq1q1 at each mid-grid point
               Dqq1g(0:ik+1)=Daa1(k,0:ik+1)*G_a(0:ik+1)*dKda_K(0:ik+1) ! DKK*G_Q1*K2
@@ -1026,242 +1039,171 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
 !      and calculates jacobian dQ2/dE
 !*****************************************************************************
   subroutine interpol_D_coefK
-  use ModNumConst, only: pi=>cPi
-  use ModCimiGrid, only: ir=>np,ip=>nt,ik=>nk,&
-                         MinLonPar,MaxLonPar
-  use CIMI_waves, only: icL,icfpefce,icEnergy,icPa,&
-                        ihL,ihfpefce,ihEnergy,ihPa,&
-                        UseChorus, UseHiss,TypeChorus,TypeHiss,&
-                        cLShell,cOmpe,ckeV,cPa,&
-                        hLShell,hOmpe,hkeV,hPa
-  use ModCimiTrace, only: y=>sinA,iba,ro
-  use ModCimiUtil,  only: lintp2IM
-  !use ModCimiGrid,       ONLY: MinLonPar,MaxLonPar
-  !!use diagDiffCoef, only: iq,cDqq1,cDqq2,hDqq1,hDqq2,Dqq1K,&
-  !!                        Dqq2K,E_Q2c,E_Q2h,dQ2dEK,E_Q2K,VarQ,&
-  !!                        icfpefce0,ihfpefce0,iLpp
+  use ModCimiGrid, only: ir=>np,ip=>nt,MinLonPar,MaxLonPar
+  use CIMI_waves, only: icL,icfpefce,icPa,ihL,ihfpefce,ihPa,&
+                        UseChorus,UseHiss,TypeChorus,TypeHiss,&
+                        cLShell,cOmpe,cPa,hLShell,hOmpe,hPa
+  use ModCimiTrace, only: iba
   implicit none
 
-  real a0(0:ik+1),dQ(iq),&
-       PAwBound(icPa+2),&     ! pitch angle from 0 - 90 deg
-       DkkIn(icPa+2),&        ! D_Q1Q1 going in to interpolation
-       DqqIn(icPa+2),&        ! D_Q2Q2 going in to interpolation
-       Eq2In(icPa+2)          ! E_Q2 going in to interpolation
   integer,dimension(ir,ip) :: icfpefce0,ihfpefce0 ! index of fpe/fce ratio to use
-  real RadToDeg
-  integer :: i,j,k,m,l,m1,m2,icfpefce1,ihfpefce1
-  logical :: DoLDim=.false.
+  integer :: i,j
 
   if (UseChorus) call find_ompe_index(cOmpe,icfpefce,icfpefce0)
   if (UseHiss)   call find_ompe_index(hOmpe,ihfpefce,ihfpefce0)
 
-  RadToDeg=180./pi
-
-  do k=1,iq
-     dQ(k)=VarQ(k+1)-VarQ(k-1)
-  enddo
-
-  PAwBound(2:icPa+1)=cPa(1:icPa)
-  PAwBound(1)=PAwBound(2)
-  PAwBound(icPa+2)=PAwBound(icPa+1)
-
   ! find Lpp(1:nt)
   call find_loc_plasmapause
 
+  ! Tables are passed as (:,:,1:iq,:) sections because calc_Q2_only
+  ! allocates the Q dimension as 0:iq+1 and calc_DQQ as 1:iq
   do j=MinLonPar,MaxLonPar
-!(1) interpolate begins when L>Lpp for chorus
      do i=1,iba(j)
-        if (UseChorus.and..not.IsPlasmasphere_C(i,j)) then
-           icfpefce1=icfpefce0(i,j)
-           a0(0:ik+1)=asin(y(i,j,0:ik+1))*RadToDeg
-           m1=ik+1
-           m2=0
-           do m=0,ik+1
-              !!if (a0(m).ge.PAwBound(1).and.a0(m).le.PAwBound(icPa+2)) then
-              if (a0(m).ge.cPa(1).and.a0(m).le.cPa(icPa)) then
-                 if (m.le.m1) m1=m
-                 if (m.ge.m2) m2=m
-!!!!!!!!!!if (i.eq.iLpp(1)+4.and.j.eq.1) write(*,*) m,a0(m),m1,m2
-!(2) interpolate Dqq1, Dqq2 to y grids
-                 do k=1,iq
-                    select case(TypeChorus)
-                    case('UCLA')
-                        call lintp(cPa,E_Q2c(1,icfpefce1,k,:),icPa,&
-                                   a0(m),E_Q2K(i,j,k,m),'interpol_D_coefK')
-                    case('BU')
-                        call lintp2IM(cLshell,cPa,&
-                                      E_Q2c(:,icfpefce1,k,:),&
-                                      icL,icPa,&
-                                      ro(i,j),a0(m),E_Q2K(i,j,k,m),.false.)
-                    end select
-                    if (E_Q2K(i,j,k,m).ne.E_Q2K(i,j,k,m).or.&
-                        E_Q2K(i,j,k,m).le.0.) then
-                        write(*,*) 'CHORUS'
-                        write(*,*) 'i,j,k,m =',i,j,k,m
-                        write(*,*) 'E_Q2K =',E_Q2K(i,j,k,m)
-                        write(*,*) 'a0 (=asin(sinA(i,j,:))'
-                        write(*,'(10f8.3)') a0
-                        write(*,*) 'cPa'
-                        write(*,'(10f8.3)') cPa
-                        write(*,*) 'E_Q2c (icfpefce1,k,:)'
-                        write(*,'(1p9E13.5)') E_Q2c(1,icfpefce1,k,:)
-                        call CON_stop('IM: CIMI dies in '//'interpol_D_coefK')
-                    endif
-                    select case(TypeChorus)
-                    case('UCLA')
-                        call lintp(cPa,cDqq1(1,icfpefce1,k,:),icPa,&
-                                   a0(m),Dqq1K(i,j,k,m),'interpol_D_coefK')
-                    case('BU')
-                        call lintp2IM(cLshell,cPa,&
-                                      cDqq1(:,icfpefce1,k,:),&
-                                      icL,icPa,&
-                                      ro(i,j),a0(m),Dqq1K(i,j,k,m),.false.)
-                    end select
-                    if (Dqq1K(i,j,k,m).ne.Dqq1K(i,j,k,m).or.&
-                        Dqq1K(i,j,k,m).lt.0.) then
-                        write(*,*) 'i,j,k,m =',i,j,k,m
-                        write(*,*) 'Dqq1K =',Dqq1K(i,j,k,m)
-                        call CON_stop('IM: CIMI dies in '//'interpol_D_coefK')
-                    endif
-                    select case(TypeChorus)
-                    case('UCLA')
-                        call lintp(cPa,cDqq2(1,icfpefce1,k,:),icPa,&
-                                   a0(m),Dqq2K(i,j,k,m),'interpol_D_coefK')
-                    case('BU')
-                        call lintp2IM(cLshell,cPa,&
-                                      cDqq2(:,icfpefce1,k,:),&
-                                      icL,icPa,&
-                                      ro(i,j),a0(m),Dqq2K(i,j,k,m),.false.)
-                    end select
-                    if (Dqq2K(i,j,k,m).ne.Dqq2K(i,j,k,m).or.&
-                        Dqq2K(i,j,k,m).lt.0.) then
-                        write(*,*) 'i,j,k,m =',i,j,k,m
-                        write(*,*) 'Dqq2K =',Dqq2K(i,j,k,m)
-                        call CON_stop('IM: CIMI dies in '//'interpol_D_coefK')
-                    endif
-                 enddo   ! end of k
-              endif
-           enddo         ! end of m
-!(3) assign Dqq1, Dqq2, where <1 deg and >89 deg
-           do m=0,m1
-              Dqq1K(i,j,:,m)=Dqq1K(i,j,:,m1)
-              Dqq2K(i,j,:,m)=Dqq2K(i,j,:,m1)
-              E_Q2K(i,j,:,m)=VarQ(1:iq)
-           enddo         ! end of m
-           do m=m2,ik+1
-              Dqq1K(i,j,:,m)=Dqq1K(i,j,:,m2)
-              Dqq2K(i,j,:,m)=Dqq2K(i,j,:,m2)
-              E_Q2K(i,j,:,m)=E_Q2K(i,j,:,m2)
-           enddo         ! end of m
-!(4) Calculate jacobian dQ2/dE
-           do m=0,ik+1
-              do k=2,iq-1
-                 dQ2dEK(i,j,k,m)=dQ(k)/(E_Q2K(i,j,k+1,m)-E_Q2K(i,j,k-1,m))
-              enddo      ! end of k
-              dQ2dEK(i,j,1,0:ik+1)=dQ2dEK(i,j,2,0:ik+1)
-              dQ2dEK(i,j,iq,0:ik+1)=dQ2dEK(i,j,iq-1,0:ik+1)
-           enddo         ! end of m
-        endif
-     enddo               ! end of i
-  enddo                  ! end of j
-  do j=MinLonPar,MaxLonPar
-!(5) interpolate begins when L<Lpp for hiss
-     do i=1,iba(j)
-        if (UseHiss.and.IsPlasmasphere_C(i,j)) then
-           ihfpefce1=ihfpefce0(i,j)
-           a0(:)=asin(y(i,j,:))*RadToDeg
-           m1=ik+1
-           m2=0
-           do m=0,ik+1
-              if (a0(m).ge.hPa(1).and.a0(m).le.hPa(ihPa)) then
-                 if (m.le.m1) m1=m
-                 if (m.ge.m2) m2=m
-!(6) interpolate Dqq1, Dqq2 to y grids
-                 do k=1,iq
-                    select case(TypeHiss)
-                    case('UCLA')
-                        call lintp(hPa,E_Q2h(1,ihfpefce1,k,:),ihPa,&
-                                   a0(m),E_Q2K(i,j,k,m),'interpol_D_coefK')
-                    case('BU')
-                        call lintp2IM(hLshell,hPa,&
-                                      E_Q2h(:,ihfpefce1,k,:),&
-                                      ihL,ihPa,&
-                                      ro(i,j),a0(m),E_Q2K(i,j,k,m),.false.)
-                    end select
-                    if (E_Q2K(i,j,k,m).ne.E_Q2K(i,j,k,m).or.& 
-                        E_Q2K(i,j,k,m).le.0.) then
-                        write(*,*) 'HISS'
-                        write(*,*) 'i,j,k,m =',i,j,k,m
-                        write(*,*) 'E_Q2K =',E_Q2K(i,j,k,m)
-                        write(*,*) 'a0 (=asin(sinA(i,j,:))'
-                        write(*,'(10f8.3)') a0
-                        write(*,*) 'hPa'
-                        write(*,'(10f8.3)') hPa
-                        write(*,*) 'E_Q2h (ihfpefce1,k,:)'
-                        write(*,'(1p9E13.5)') E_Q2h(1,ihfpefce1,k,:)
-                        write(*,*) 'E_Q2K (i,j,k,:)'
-                        write(*,'(1p9E13.5)') E_Q2K(i,j,k,0:m)
-                        call CON_stop('IM: CIMI dies in '//'interpol_D_coefK')
-                    endif
-                    select case(TypeHiss)
-                    case('UCLA')
-                        call lintp(hPa,hDqq1(1,ihfpefce1,k,:),ihPa,&
-                                   a0(m),Dqq1K(i,j,k,m),'interpol_D_coefK')
-                    case('BU')
-                        call lintp2IM(hLshell,hPa,&
-                                      hDqq1(:,ihfpefce1,k,:),&
-                                      ihL,ihPa,&
-                                      ro(i,j),a0(m),Dqq1K(i,j,k,m),.false.)
-                    end select
-                    if (Dqq1K(i,j,k,m).ne.Dqq1K(i,j,k,m).or.& 
-                        Dqq1K(i,j,k,m).lt.0.) then
-                        write(*,*) 'i,j,k,m =',i,j,k,m
-                        write(*,*) 'Dqq1K =',Dqq1K(i,j,k,m)
-                        call CON_stop('IM: CIMI dies in '//'interpol_D_coefK')
-                    endif
-                    select case(TypeHiss)
-                    case('UCLA')
-                        call lintp(hPa,hDqq2(1,ihfpefce1,k,:),ihPa,&
-                                   a0(m),Dqq2K(i,j,k,m),'interpol_D_coefK')
-                    case('BU')
-                        call lintp2IM(hLshell,hPa,&
-                                      hDqq2(:,ihfpefce1,k,:),&
-                                      ihL,ihPa,&
-                                      ro(i,j),a0(m),Dqq2K(i,j,k,m),.false.)
-                    end select
-                    if (Dqq2K(i,j,k,m).ne.Dqq2K(i,j,k,m).or.& 
-                        Dqq2K(i,j,k,m).lt.0.) then
-                        write(*,*) 'i,j,k,m =',i,j,k,m
-                        write(*,*) 'Dqq2K =',Dqq2K(i,j,k,m)
-                        call CON_stop('IM: CIMI dies in '//'interpol_D_coefK')
-                    endif
-                 enddo       ! end of k
-             endif ! if (a0(m).ge.hPa(1).and.a0(m).le.hPa(ihPa))
-           enddo    ! end of m
-!(7) assign Dqq1, Dqq2, where <1 deg and >89 deg
-           do m=0,m1
-              Dqq1K(i,j,:,m)=Dqq1K(i,j,:,m1)
-              Dqq2K(i,j,:,m)=Dqq2K(i,j,:,m1)
-              E_Q2K(i,j,:,m)=VarQ(1:iq)
-           enddo         ! end of m
-           do m=m2,ik+1
-              Dqq1K(i,j,:,m)=Dqq1K(i,j,:,m2)
-              Dqq2K(i,j,:,m)=Dqq2K(i,j,:,m2)
-              E_Q2K(i,j,:,m)=E_Q2K(i,j,:,m2)
-           enddo         ! end of m
-!(8) Calculate jacobian dQ2/dE
-           do m=0,ik+1
-              do k=2,iq-1
-                 dQ2dEK(i,j,k,m)=dQ(k)/(E_Q2K(i,j,k+1,m)-E_Q2K(i,j,k-1,m))
-              enddo   ! end of k
-              dQ2dEK(i,j,1,0:ik+1)=dQ2dEK(i,j,2,0:ik+1)
-              dQ2dEK(i,j,iq,0:ik+1)=dQ2dEK(i,j,iq-1,0:ik+1)
-           enddo         ! end of m
-        endif
-     enddo               ! end of i
-  enddo                  ! end of j
-  
+!(1) chorus outside the plasmasphere
+        if (UseChorus.and..not.IsPlasmasphere_C(i,j)) &
+             call interpol_D_coefK_cell(i,j,icfpefce0(i,j),&
+             cDqq1(:,:,1:iq,:),cDqq2(:,:,1:iq,:),E_Q2c(:,:,1:iq,:),&
+             cLShell,icL,cPa,icPa,TypeChorus,'E_Q2c')
+!(2) hiss inside the plasmasphere
+        if (UseHiss.and.IsPlasmasphere_C(i,j)) &
+             call interpol_D_coefK_cell(i,j,ihfpefce0(i,j),&
+             hDqq1(:,:,1:iq,:),hDqq2(:,:,1:iq,:),E_Q2h(:,:,1:iq,:),&
+             hLShell,ihL,hPa,ihPa,TypeHiss,'E_Q2h')
+     enddo
+  enddo
+
+  ! E_Q2K, dQ2dEK and the field have changed: rebuild the cached quantities
+  call set_diag_diff_cache
+
   end subroutine interpol_D_coefK
+
+!*****************************************************************************
+!                         interpol_D_coefK_cell
+!  Helper for interpol_D_coefK: interpolates one (i,j) cell's Dqq1, Dqq2,
+!  E_Q2 from the table pitch angle grid (and L grid for 'BU' tables) to the
+!  K grid, and calculates the jacobian dQ2/dE.
+!
+!  Equivalent to the per-point lintp ('UCLA') / lintp2IM(...,.false.) ('BU')
+!  calls, but the bracketing indices and weights are found once per pitch
+!  angle (and once per cell in L) and applied to all iq energies at once.
+!*****************************************************************************
+  subroutine interpol_D_coefK_cell(i,j,iRow,Dqq1T,Dqq2T,ET,&
+       LTab,nL,PaTab,nPa,TypeTable,NameTable)
+  use ModNumConst, only: pi=>cPi
+  use ModCimiGrid, only: ik=>nk
+  use ModCimiTrace, only: y=>sinA,ro
+  use ModCimiUtil, only: locate1IM
+  implicit none
+
+  integer,intent(in) :: i,j,iRow,nL,nPa
+  ! tables (L, fpe/fce, Q=1:iq, pitch angle)
+  real,intent(in) :: Dqq1T(:,:,:,:),Dqq2T(:,:,:,:),ET(:,:,:,:)
+  real,intent(in) :: LTab(:),PaTab(:)
+  character(len=*),intent(in) :: TypeTable,NameTable
+
+  real a0(0:ik+1),t,tL,dQ(iq)
+  integer k,m,m1,m2,ia,iL,iL1,kBad(2)
+
+  dQ(2:iq-1)=VarQ(3:iq)-VarQ(1:iq-2)
+  a0(0:ik+1)=asin(y(i,j,0:ik+1))*180./pi
+
+!(a) L bracket and weight for this cell (clamped, as lintp2IM with .false.)
+  iL=1
+  iL1=1
+  tL=0.
+  if (TypeTable.eq.'BU' .and. nL.gt.1) then
+     call locate1IM(LTab,nL,ro(i,j),iL)
+     iL=max(1,min(nL-1,iL))
+     iL1=iL+1
+     tL=(ro(i,j)-LTab(iL))/(LTab(iL1)-LTab(iL))
+     tL=max(0.,min(1.,tL))
+  endif
+
+  m1=ik+1
+  m2=0
+  do m=0,ik+1
+     if (a0(m).lt.PaTab(1).or.a0(m).gt.PaTab(nPa)) CYCLE
+     if (m.le.m1) m1=m
+     if (m.ge.m2) m2=m
+     ! PaTab(ia) <= a0 <= PaTab(ia+1)
+     ia=1
+     do while (ia.lt.nPa-1 .and. PaTab(ia+1).le.a0(m))
+        ia=ia+1
+     enddo
+     t=(a0(m)-PaTab(ia))/(PaTab(ia+1)-PaTab(ia))
+!(b) interpolate Dqq1, Dqq2, E_Q2 to y grids
+     Dqq1K(i,j,1:iq,m)= &
+          (1.-tL)*((1.-t)*Dqq1T(iL ,iRow,1:iq,ia)+t*Dqq1T(iL ,iRow,1:iq,ia+1)) &
+          +   tL *((1.-t)*Dqq1T(iL1,iRow,1:iq,ia)+t*Dqq1T(iL1,iRow,1:iq,ia+1))
+     Dqq2K(i,j,1:iq,m)= &
+          (1.-tL)*((1.-t)*Dqq2T(iL ,iRow,1:iq,ia)+t*Dqq2T(iL ,iRow,1:iq,ia+1)) &
+          +   tL *((1.-t)*Dqq2T(iL1,iRow,1:iq,ia)+t*Dqq2T(iL1,iRow,1:iq,ia+1))
+     E_Q2K(i,j,1:iq,m)= &
+          (1.-tL)*((1.-t)*ET(iL ,iRow,1:iq,ia)+t*ET(iL ,iRow,1:iq,ia+1)) &
+          +   tL *((1.-t)*ET(iL1,iRow,1:iq,ia)+t*ET(iL1,iRow,1:iq,ia+1))
+  enddo
+
+!(c) sanity checks over the whole cell
+  if (m2.ge.m1) then
+     if (any(Dqq1K(i,j,1:iq,m1:m2).ne.Dqq1K(i,j,1:iq,m1:m2)).or. &
+          any(Dqq1K(i,j,1:iq,m1:m2).lt.0.)) then
+        kBad=minloc(Dqq1K(i,j,1:iq,m1:m2),&
+             Dqq1K(i,j,1:iq,m1:m2).ne.Dqq1K(i,j,1:iq,m1:m2).or.&
+             Dqq1K(i,j,1:iq,m1:m2).lt.0.)
+        write(*,*) NameTable
+        write(*,*) 'i,j,k,m =',i,j,kBad(1),kBad(2)+m1-1
+        write(*,*) 'Dqq1K =',Dqq1K(i,j,kBad(1),kBad(2)+m1-1)
+        call CON_stop('IM: CIMI dies in '//'interpol_D_coefK')
+     endif
+     if (any(Dqq2K(i,j,1:iq,m1:m2).ne.Dqq2K(i,j,1:iq,m1:m2)).or. &
+          any(Dqq2K(i,j,1:iq,m1:m2).lt.0.)) then
+        kBad=minloc(Dqq2K(i,j,1:iq,m1:m2),&
+             Dqq2K(i,j,1:iq,m1:m2).ne.Dqq2K(i,j,1:iq,m1:m2).or.&
+             Dqq2K(i,j,1:iq,m1:m2).lt.0.)
+        write(*,*) NameTable
+        write(*,*) 'i,j,k,m =',i,j,kBad(1),kBad(2)+m1-1
+        write(*,*) 'Dqq2K =',Dqq2K(i,j,kBad(1),kBad(2)+m1-1)
+        call CON_stop('IM: CIMI dies in '//'interpol_D_coefK')
+     endif
+     if (any(E_Q2K(i,j,1:iq,m1:m2).ne.E_Q2K(i,j,1:iq,m1:m2)).or. &
+          any(E_Q2K(i,j,1:iq,m1:m2).le.0.)) then
+        kBad=minloc(E_Q2K(i,j,1:iq,m1:m2),&
+             E_Q2K(i,j,1:iq,m1:m2).ne.E_Q2K(i,j,1:iq,m1:m2).or.&
+             E_Q2K(i,j,1:iq,m1:m2).le.0.)
+        k=kBad(1)
+        write(*,*) NameTable
+        write(*,*) 'i,j,k,m =',i,j,k,kBad(2)+m1-1
+        write(*,*) 'E_Q2K =',E_Q2K(i,j,k,kBad(2)+m1-1)
+        write(*,*) 'a0 (=asin(sinA(i,j,:))'
+        write(*,'(10f8.3)') a0
+        write(*,*) 'Pa table'
+        write(*,'(10f8.3)') PaTab(1:nPa)
+        write(*,*) NameTable//' (iL,iRow,k,:)'
+        write(*,'(1p9E13.5)') ET(iL,iRow,k,:)
+        call CON_stop('IM: CIMI dies in '//'interpol_D_coefK')
+     endif
+  endif
+
+!(d) assign Dqq1, Dqq2, where <1 deg and >89 deg
+  do m=0,m1
+     Dqq1K(i,j,:,m)=Dqq1K(i,j,:,m1)
+     Dqq2K(i,j,:,m)=Dqq2K(i,j,:,m1)
+     E_Q2K(i,j,:,m)=VarQ(1:iq)
+  enddo         ! end of m
+  do m=m2,ik+1
+     Dqq1K(i,j,:,m)=Dqq1K(i,j,:,m2)
+     Dqq2K(i,j,:,m)=Dqq2K(i,j,:,m2)
+     E_Q2K(i,j,:,m)=E_Q2K(i,j,:,m2)
+  enddo         ! end of m
+
+!(e) Calculate jacobian dQ2/dE
+  do m=0,ik+1
+     dQ2dEK(i,j,2:iq-1,m)=dQ(2:iq-1)/(E_Q2K(i,j,3:iq,m)-E_Q2K(i,j,1:iq-2,m))
+  enddo
+  dQ2dEK(i,j,1,0:ik+1)=dQ2dEK(i,j,2,0:ik+1)
+  dQ2dEK(i,j,iq,0:ik+1)=dQ2dEK(i,j,iq-1,0:ik+1)
+
+  end subroutine interpol_D_coefK_cell
 
 
 !*****************************************************************************
@@ -1284,7 +1226,7 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
 
   real logEQ,logPSD1,EQ,dE,dE2
   real,dimension(iw) :: ekev0,psd0,logPSD,logEkeV,b,c,d
-  integer n,i,j,k,m,nel,k1,k2,kk
+  integer n,i,j,k,m,nel,k1,k2,jb
   logical DoMapping
 
 
@@ -1318,34 +1260,17 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
         endif
         if (DoMapping) then
            do m=1,ik
-              ekev0(:)=ekev(i,j,1:iw,m,nel)
-              logEkeV(:)=log(ekev0)
-              !!psd0(:)=f2(i,j,1:iw,m,nel)/xjac(i,1:iw,m,nel)
               psd0(:)=f2(i,j,1:iw,m,nel)/xjac(i,1:iw,nel)
               where(psd0(:).ge.1.e-50) logPSD(:)=log(psd0)
               where(psd0(:).lt.1.e-50) logPSD(:)=-50.
-! !(1) find cubic spline interpolation coefficients.
-!               call spline (logEkeV, logPSD, b, c, d, iw, 'mapPSDtoQ')
-!               call locate1(E_Q2K(i,j,:,m),iq,ekev0(1 ),k1,'mapPSDtoQ')
-!               call locate1(E_Q2K(i,j,:,m),iq,ekev0(iw),k2,'mapPSDtoQ')
-!               k1=k1+1
-              call locate1(E_Q2K(i,j,:,m),iq,ekev0(1 ),k1,'mapPSDtoQ')
-              call locate1(E_Q2K(i,j,:,m),iq,ekev0(iw),k2,'mapPSDtoQ')
-              k1=k1+1
+              k1=kRangeMapQ_IIC(1,m,i,j)
+              k2=kRangeMapQ_IIC(2,m,i,j)
               do k=k1,k2
 ! !(2) map PSD to fixed Q2 grids
-                 EQ=E_Q2K(i,j,k,m)
-                 logEQ=log(EQ)
-                 !call locate1(logEkeV,iw,logEQ,kk,'mapPSDtoQ')
-                 !dE=logEQ-logEkeV(kk)
-                 !dE2=dE*dE
-                 !logPSD1=logPSD(kk)+b(kk)*dE+c(kk)*dE2+d(kk)*dE2*dE
-                 !if (logPSD1.lt.min(logPSD(kk),logPSD(kk+1)).or.&
-                 !    logPSD1.gt.max(logPSD(kk),logPSD(kk+1))) &
-                 !   call lintp(logEkeV,logPSD,iw,logEQ,logPSD1,&
-                 !              'mapPSDtoQ')
-                 call lintp(logEkeV,logPSD,iw,logEQ,logPSD1,&
-                               'mapPSDtoQ')
+                 jb=iBracketMapQ_IIC(k,m,i,j)
+                 logPSD1=(logPSD(jb)*WeightMapQLow_IIC(k,m,i,j) &
+                      + logPSD(jb+1)*WeightMapQHigh_IIC(k,m,i,j)) &
+                      /DeltaMapQ_IIC(k,m,i,j)
                  PSD_Q(i,j,k,m)=exp(logPSD1)
               enddo      ! end of k
 !(3) fill PSD beyond interpolation ranges
@@ -1382,8 +1307,8 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
 
   real dPSD,E0,E02,MperP2
   real,dimension(iq) :: EQ,dPSD_Q
-  real :: EdgeQ_I(0:iq), dPSD_E(iw), EdgeM_I(0:iw)
-  integer n,i,j,k,m,nel
+  real :: dPSD_E(iw), EdgeM_I(0:iw), WidthM_I(iw)
+  integer n,i,j,k,m,nel,l,kT
   logical DoMapping
 
   nel=0
@@ -1399,6 +1324,7 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
   do k=0,iw
      EdgeM_I(k)=sqrt(xmm(k,nel)*xmm(k+1,nel))**1.5
   enddo
+  WidthM_I(1:iw)=EdgeM_I(1:iw)-EdgeM_I(0:iw-1)
 
   do j=MinLonPar,MaxLonPar
      do i=1,iba(j)
@@ -1414,15 +1340,18 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
         endif
         if (DoMapping) then
            do m=1,ik
-              EQ(:)=E_Q2K(i,j,1:iq,m) ! Energy gridpoints in Q1Q2 space
               ! Change of PSD due to diffusion in (Q1,Q2)
               dPSD_Q(:) = PSD_Q(i,j,1:iq,m)-PSD_Qcopy(i,j,1:iq,m)
 
-              !(1) Conservative remapping of dPSD from Q2 cells to M cells.
-              ! Put's remapped values into dPSD_E 
-              MperP2=xmm(iw,nel)/(ekev(i,j,iw,m,nel)*(ekev(i,j,iw,m,nel)+E02))
-              call calc_q_edges(EQ,iq,E02,MperP2,EdgeQ_I)
-              call conservative_remap(iq,EdgeQ_I,dPSD_Q,iw,EdgeM_I,dPSD_E)
+              !(1) Conservative remapping of dPSD from Q2 cells to M cells
+              ! Put's remapped values into dPSD_E
+              dPSD_E=0.
+              do l=1,nOverlapMapE_IC(m,i,j)
+                 kT=iTargetMapE_IIC(l,m,i,j)
+                 dPSD_E(kT)=dPSD_E(kT) &
+                      +dPSD_Q(iSourceMapE_IIC(l,m,i,j))*OverlapMapE_IIC(l,m,i,j)
+              enddo
+              dPSD_E=dPSD_E/WidthM_I
 
               do k=2,iw    ! keep PSD(k=1) unchanged during mapping
                  dPSD=dPSD_E(k)
@@ -1440,6 +1369,157 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
                     
   end subroutine mapPSDtoE
 
+
+!*****************************************************************************
+!                           set_diag_diff_cache
+!  Calculate everything that can be done once per field update
+!*****************************************************************************
+  subroutine set_diag_diff_cache
+  use ModConst, only: cLightSpeed, cElectronCharge
+  use ModCimiPlanet, only: re_m, ijs=>nspec, NameSpeciesExtension_I, amu_I
+  use ModCimiGrid, only: MinLonPar,MaxLonPar
+  use ModCimiInitialize, only: xmm,xk
+  use CIMI_waves, only: UseChorus, UseHiss
+  use ModCimiTrace, only: iba,bo,bm,ro,tya,y=>sinA
+  implicit none
+
+  real E0,E02,EdgeM_I(0:iw),VarK(0:ik+1),bm1(0:ik+1),sina,cosa
+  integer n,i,j,k,m,nel
+  !---------------------------------------------------------------------------
+  nel=0
+  do n=1,ijs
+     if (NameSpeciesExtension_I(n).eq.'_e') nel=n
+  enddo
+  E0=1.673e-27*amu_I(nel)*cLightSpeed*cLightSpeed &
+                       /1000./cElectronCharge ! in keV
+  E02=2.*E0
+  do k=0,iw
+     EdgeM_I(k)=sqrt(xmm(k,nel)*xmm(k+1,nel))**1.5
+  enddo
+  VarK(0:ik+1)=xk(0:ik+1)/re_m  ! K in T^0.5 RE
+
+  do j=MinLonPar,MaxLonPar
+     do i=1,iba(j)
+        if (.not.((UseChorus.and..not.IsPlasmasphere_C(i,j)) .or. &
+             (UseHiss.and.IsPlasmasphere_C(i,j)))) CYCLE
+
+        call set_map_q_cell(i,j,nel)
+        call set_map_e_cell(i,j,nel,E02,EdgeM_I)
+
+        ! Jacobian G_Q2 for diffuse_Q2
+        do m=1,ik
+           GQ2_IIC(:,m,i,j)=(E_Q2K(i,j,1:iq,m)+E0) &
+                *sqrt(E_Q2K(i,j,1:iq,m)*(E_Q2K(i,j,1:iq,m)+E02)) &
+                /dQ2dEK(i,j,1:iq,m)*VarQ(1:iq)
+        enddo
+
+        ! G_a, -dK/da/K and Jacobian G_Q1 for diffuse_Q1
+        bm1(1:ik)=bm(i,j,1:ik)
+        bm1(0)=bo(i,j)/y(i,j,0)**2
+        bm1(ik+1)=bo(i,j)/y(i,j,ik+1)**2
+        do m=0,ik+1
+           sina=y(i,j,m)
+           cosa=sqrt(1.-sina*sina)
+           Ga_IC(m,i,j)=tya(i,j,m)*sina*cosa             ! T(a0)sin2a0/2
+           ! note: Tya is normalized in 1/4 bounce versus
+           !       VarK or si is in 1/2 bounce.
+           dKdaK_IC(m,i,j)=2.*ro(i,j)*sqrt(bm1(m)) &
+                *cosa/sina*tya(i,j,m)/VarK(m)           ! -dK/da/K
+           GQ1_IC(m,i,j)=Ga_IC(m,i,j)/dKdaK_IC(m,i,j)
+        enddo
+     enddo
+  enddo
+
+  end subroutine set_diag_diff_cache
+
+!*****************************************************************************
+!                           set_map_q_cell
+!  Find mapping coefficients for each cell for MapPSDtoQ
+!*****************************************************************************
+  subroutine set_map_q_cell(i,j,nel)
+  use ModCimiTrace, only: ekev
+  implicit none
+  integer,intent(in) :: i,j,nel
+
+  real ekev0(iw),logEkeV(iw),x1,d
+  integer m,k,k1,k2,jb
+  !---------------------------------------------------------------------------
+  do m=1,ik
+     ekev0(:)=ekev(i,j,1:iw,m,nel)
+     logEkeV(:)=log(ekev0)
+     call locate1(E_Q2K(i,j,:,m),iq,ekev0(1 ),k1,'mapPSDtoQ')
+     call locate1(E_Q2K(i,j,:,m),iq,ekev0(iw),k2,'mapPSDtoQ')
+     k1=k1+1
+     call check_increasing(logEkeV,iw,'mapPSDtoQ')
+     kRangeMapQ_IIC(1,m,i,j)=k1
+     kRangeMapQ_IIC(2,m,i,j)=k2
+     ! log(E_Q2K) increases with k, so the bracket jb only moves up
+     jb=1
+     do k=k1,k2
+        x1=log(E_Q2K(i,j,k,m))
+        if (x1.lt.logEkeV(1))  x1=logEkeV(1)
+        if (x1.gt.logEkeV(iw)) x1=logEkeV(iw)
+        if (x1.le.logEkeV(jb)) jb=1      ! x decreased: restart the search
+        do while (jb.lt.iw-1 .and. x1.gt.logEkeV(jb+1))
+           jb=jb+1
+        enddo
+        ! logEkeV(jb) < x1 <= logEkeV(jb+1) (jb=1 if x1 <= logEkeV(1))
+        iBracketMapQ_IIC(k,m,i,j)=jb
+        d=logEkeV(jb+1)-logEkeV(jb)
+        if (d.ne.0) then
+           WeightMapQLow_IIC(k,m,i,j)=logEkeV(jb+1)-x1
+           WeightMapQHigh_IIC(k,m,i,j)=x1-logEkeV(jb)
+           DeltaMapQ_IIC(k,m,i,j)=d
+        else
+           ! (y(jb)+y(jb+1))/2, as in lintp
+           WeightMapQLow_IIC(k,m,i,j)=1.
+           WeightMapQHigh_IIC(k,m,i,j)=1.
+           DeltaMapQ_IIC(k,m,i,j)=2.
+        endif
+     enddo
+  enddo
+
+  end subroutine set_map_q_cell
+
+!*****************************************************************************
+!                           set_map_e_cell
+!  Find mapping coefficients for each cell for MapPSDtoE
+!*****************************************************************************
+  subroutine set_map_e_cell(i,j,nel,E02,EdgeM_I)
+  use ModCimiInitialize, only: xmm
+  use ModCimiTrace, only: ekev
+  implicit none
+  integer,intent(in) :: i,j,nel
+  real,intent(in) :: E02,EdgeM_I(0:iw)
+
+  real EdgeQ_I(0:iq),MperP2,EdgeLow,EdgeHigh
+  integer m,iSource,iTarget,l
+  !---------------------------------------------------------------------------
+  do m=1,ik
+     MperP2=xmm(iw,nel)/(ekev(i,j,iw,m,nel)*(ekev(i,j,iw,m,nel)+E02))
+     call calc_q_edges(E_Q2K(i,j,1:iq,m),iq,E02,MperP2,EdgeQ_I)
+     l=0
+     iSource=1
+     iTarget=1
+     do while (iSource.le.iq .and. iTarget.le.iw)
+        EdgeLow=max(EdgeQ_I(iSource-1),EdgeM_I(iTarget-1))
+        EdgeHigh=min(EdgeQ_I(iSource),  EdgeM_I(iTarget))
+        if (EdgeHigh.gt.EdgeLow) then
+           l=l+1
+           iSourceMapE_IIC(l,m,i,j)=iSource
+           iTargetMapE_IIC(l,m,i,j)=iTarget
+           OverlapMapE_IIC(l,m,i,j)=EdgeHigh-EdgeLow
+        endif
+        if (EdgeQ_I(iSource).lt.EdgeM_I(iTarget)) then
+           iSource=iSource+1
+        else
+           iTarget=iTarget+1
+        endif
+     enddo
+     nOverlapMapE_IC(m,i,j)=l
+  enddo
+
+  end subroutine set_map_e_cell
 
 !*****************************************************************************
 !                           calc_q_edges
@@ -1716,6 +1796,32 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
    if(d.ne.0) y=(yy(j)*(xx(j+1)-x1)+yy(j+1)*(x1-xx(j)))/d
 
    end subroutine lintp
+
+
+!-----------------------------------------------------------------------
+  subroutine check_increasing(xx,n,NameCaller)
+!-----------------------------------------------------------------------
+!  Call CON_stop if xx is not increasing monotonically. 
+   implicit none
+
+   integer,intent(in) :: n
+   real,intent(in) :: xx(n)
+   character(len=*),intent(in) :: NameCaller
+   integer i
+   logical IsBad
+
+   IsBad=.false.
+   do i=2,n
+      IsBad=IsBad.or.(xx(i).lt.xx(i-1))
+   enddo
+   if (IsBad) then
+      write(*,*) ' check_increasing: xx is not increasing monotonically '
+      write(*,*) n,xx
+      call CON_stop('IM: CIMI dies in DiagDiff check_increasing called '//&
+                    'from '//NameCaller)
+   endif
+
+   end subroutine check_increasing
 
 
 !-------------------------------------------------------------------------------
@@ -2129,6 +2235,7 @@ end subroutine spline
 
 ! dQ2/dE 
   dQ2dEK(:,:,:,:)=1. 
+  call set_diag_diff_cache
 
   end subroutine calc_Dcoef_for_diff_test
 
