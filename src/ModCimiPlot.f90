@@ -902,7 +902,7 @@ contains
     
     real energy_temp(1:nEnergy), time
     
-    logical, save :: IsFirstCall = .true.
+    logical, save :: IsFirstCall(nSpecies) = .true.
     integer       :: n,i,j,k,nprint,iLat,iLon
     character(len=15):: outnameSep
     !--------------------------------------------------------------------------
@@ -923,7 +923,7 @@ contains
        write(UnitTmp_,'(10f8.3)') (xmlt(j),j=1,nLon)
        write(UnitTmp_,'(10f8.3)') (energy_temp(k),k=1,nEnergy)
     else
-       if (IsFirstCall .and. .not. IsRestart) then
+       if (IsFirstCall(n) .and. .not. IsRestart) then
           open(unit=UnitTmp_,&
                file='IM/plots/CimiFlux'//NameSpeciesExtension_I(n)//'.preci',&
                status='unknown')
@@ -953,7 +953,7 @@ contains
        enddo
     enddo
     close(UnitTmp_)
-    IsFirstCall=.false.
+    IsFirstCall(n)=.false.
 
   end subroutine cimi_plot_precip
 
