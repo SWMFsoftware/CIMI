@@ -2435,7 +2435,7 @@ subroutine sume_cimi(OperatorName)
 
   integer, intent(in):: OperatorName   ! defined in ModCimi
 
-  real::    weight, ekev1, weighte, dee, dpe
+  real::    weight, ekev1, weighte, dee, dpe, dELocal, dEGlobal
   integer:: n, i, j, k, m, iError, kk
   real:: gride1(0:je+1), e0(ip,ir,je+2), p0(ip,ir,je+2)
   !----------------------------------------------------------------------------
@@ -2446,7 +2446,6 @@ subroutine sume_cimi(OperatorName)
   do n=1,nspec
      rbsum(n)=0.
      rcsum(n)=0.
-     eChangeLocal(OperatorName, n) = 0.
      e0(1:ip,MinLonPar:MaxLonPar,1:je+2)=&
           esum(1:ip,MinLonPar:MaxLonPar,1:je+2,n)
      p0(1:ip,MinLonPar:MaxLonPar,1:je+2)=&
@@ -2476,26 +2475,25 @@ subroutine sume_cimi(OperatorName)
         enddo
      enddo
 
+     ! Loop over all indexes to consistently track actual changes from each
+     ! operator (avoid iba changing totals). 
+     dELocal = 0.
      do kk=1,je+2
         do j=MinLonPar,MaxLonPar
-           do i=1,iba(j)
+           do i=1,ip
               dee = esum(i,j,kk,n) - e0(i,j,kk)
               xle(i,j,kk,OperatorName,n) = &
                    xle(i,j,kk,OperatorName,n) + dee
               dpe=psum(i,j,kk,n)-p0(i,j,kk)
               ple(i,j,kk,OperatorName,n) = &
                    ple(i,j,kk,OperatorName,n) + dpe
+              if (kk == je+2) dELocal = dELocal + dee
            enddo
         enddo
      enddo
 
-     do j=MinLonPar,MaxLonPar
-        do i=1,iba(j)
-           eChangeLocal(OperatorName, n) = &
-                eChangeLocal(OperatorName, n) + &
-                xle(i,j,je+2,OperatorName,n)
-        enddo
-     enddo
+     ! Add new step to total change
+     eChangeLocal(OperatorName, n) = eChangeLocal(OperatorName, n) + dELocal
 
      if (nProc > 1) then
 
@@ -2505,19 +2503,19 @@ subroutine sume_cimi(OperatorName)
         call MPI_REDUCE(&
              rcsum(n), rcsumGlobal(n), 1, &
              MPI_REAL, MPI_SUM, 0, iComm, iError)
-        call MPI_REDUCE(&
-             eChangeLocal(OperatorName, n), &
-             eChangeGlobal(OperatorName, n), 1, &
+        call MPI_REDUCE(dELocal, dEGlobal, 1, &
              MPI_REAL, MPI_SUM, 0, iComm, iError)
 
      else
 
         rbsumGlobal(n) = rbsum(n)
         rcsumGlobal(n) = rcsum(n)
-        eChangeGlobal(OperatorName, n) = &
-             eChangeLocal(OperatorName, n)
+        dEGlobal = dELocal
 
      endif
+
+     if (iProc == 0) eChangeGlobal(OperatorName, n) = &
+          eChangeGlobal(OperatorName, n) + dEGlobal
 
   enddo                      ! end of do n=1,nSpecies
   
