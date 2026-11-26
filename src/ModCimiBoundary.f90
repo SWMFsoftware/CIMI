@@ -184,7 +184,7 @@ contains
            Den_CI(iLat,iLon,nSpec) = sum(Den_CI(iLat,iLon,1:nSpec-1))
            
            ! set electron temperatures
-           Temp_CI(iLat,iLon,nSpec) = &
+           Temp_CI(iLat,iLon,nSpec) = tFactor_I(nSpec) * &
                 sum(StateBmin_IIV(jLat,iLonGlobal,iBufferP_I(1:nSpec-1)))  &
                 /(Den_CI(iLat,iLon,nSpec)) &
                 * cJouleToEv
