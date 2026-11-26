@@ -3301,8 +3301,10 @@ subroutine FLS_2D(np,nt,iba,fb0,fb1,cl,cp,f2d,fal,fap,fupl,fupp)
   !  Input: np,nt,iba,fb0,fb1,cl,cp,f2d
   !  Output: fal,fap
 
-  use ModCimi, ONLY: UseMcLimiter, BetaLimiter, MinLon, MaxLon, MinLonPar, &
+  use ModCimi, ONLY: TypeLimiter, BetaLimiter, MinLon, MaxLon, MinLonPar, &
    MaxLonPar
+  use ModUtilities, ONLY: CON_stop
+
 
   implicit none
 
@@ -3344,11 +3346,16 @@ subroutine FLS_2D(np,nt,iba,fb0,fb1,cl,cp,f2d,fal,fap,fupl,fupp)
            if (xsign == -1.) r=(fwbc(i+2,j)-fwbc(i+1,j))/x
            if (r <= 0.) fal(i,j)=fupl(i,j)
            if (r > 0.) then
-              if(UseMcLimiter)then
+              select case (TypeLimiter)
+              case ('mc')
                  xlimiter = min(BetaLimiter*r, BetaLimiter, 0.5*(1+r))
-              else
+              case ('mc3')
+                 xlimiter = min((1+BetaLimiter*r)/3, BetaLimiter, 0.5*(1+r))
+              case ('superbee')
                  xlimiter = max(min(2.*r,1.),min(r,2.))
-              end if
+              case default
+                 call CON_stop('FLS_2D: TypeLimiter not recognized')
+              end select
               corr=flw-fupl(i,j)
               fal(i,j)=fupl(i,j)+xlimiter*corr
            endif
@@ -3364,11 +3371,16 @@ subroutine FLS_2D(np,nt,iba,fb0,fb1,cl,cp,f2d,fal,fap,fupl,fupp)
            if (xsign == -1.) r=(fwbc(i,j2)-fwbc(i,j1))/x
            if (r <= 0.) fap(i,j)=fupp(i,j)
            if (r > 0.) then
-              if(UseMcLimiter)then
+              select case (TypeLimiter)
+              case ('mc')
                  xlimiter = min(BetaLimiter*r, BetaLimiter, 0.5*(1+r))
-              else
+              case ('mc3')
+                 xlimiter = min((1+BetaLimiter*r)/3, BetaLimiter, 0.5*(1+r))
+              case ('superbee')
                  xlimiter = max(min(2.*r,1.),min(r,2.))
-              end if
+              case default
+                 call CON_stop('FLS_2D: TypeLimiter not recognized')
+              end select
               corr=flw-fupp(i,j)
               fap(i,j)=fupp(i,j)+xlimiter*corr
            endif

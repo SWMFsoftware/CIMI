@@ -966,10 +966,12 @@ subroutine CIMI_set_parameters(NameAction)
     end subroutine SAVERESTART_command
     !-------------------------------------------------------------------------
     subroutine LIMITER_command
-        use ModCimi,		 ONLY: UseMcLimiter, BetaLimiter
+        use ModCimi,		 ONLY: TypeLimiter, BetaLimiter
 
-        call read_var('UseMcLimiter', UseMcLimiter)
-        if(UseMcLimiter) call read_var('BetaLimiter', BetaLimiter)
+        call read_var('TypeLimiter', TypeLimiter)
+        if (TypeLimiter == 'mc' .or. TypeLimiter == 'mc3') &
+             call read_var('BetaLimiter', BetaLimiter)
+
     end subroutine LIMITER_command
     !-------------------------------------------------------------------------
     subroutine MINIMUMPRESSURETOGM_command
