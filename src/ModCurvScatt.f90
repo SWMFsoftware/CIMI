@@ -136,8 +136,8 @@ contains
        is2=is+1
        Rc1=Rc(is1)
        Rc2=Rc(is2)
-       ds1=(is1)
-       ds2=(is2)
+       ds1=ds(is1)
+       ds2=ds(is2)
        ds0=0.5*(ds1+ds2)
        
        
