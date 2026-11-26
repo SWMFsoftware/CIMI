@@ -548,8 +548,8 @@ Module ModCimiTrace
                      call calc_fang_loss( &
                         ionization(i,j,k,m,n), ekev(i,j,k,m,n), rmir(i,j,m), n)
                      if(.not.UsePrecipEnergyLoss) &
-                        alscone(i,j,k,m,n) = 1 - ionization(i,j,k,m,n) * &
-                           (1. - alscone(i,j,k,m,n))
+                        alscone(i,j,k,m,n) = &
+                           exp(-min(ionization(i,j,k,m,n)*x, 80.))
                    else
                      if (rmir(i,j,m).le.rc) then
                         alscone(i,j,k,m,n)=0.
