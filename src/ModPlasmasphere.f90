@@ -56,6 +56,7 @@ module ModPlasmasphere
   real   , public :: PlasSpinUpTime=86400. !one day
   real   , public :: PlasMinDensity = 1e4 !m-3 = 0.01/cc
   real   , public :: PlasmaPauseDensity = 1e8 !m-3 = 100/cc
+  real   , public :: PlasmaPauseRelativeLimit = 1e7 !m-3 = 10/cc
   character(len=8), public :: TypePlasmapause = 'absolute'
 
   public :: is_plasmasphere
@@ -782,8 +783,10 @@ contains
   logical function is_plasmasphere(Density, rEq, Volume)
     !-------------------------------------------------------------------------
     ! Returns true if the given fluxtube is in the plasmasphere
-    ! TypePlasmapause='relative': the density is at least the geometric mean
-    ! of the trough floor density and the saturated density
+    ! TypePlasmapause='relative': the density is at least half the geometric
+    ! mean of the trough floor density and the saturated density, and at least
+    ! PlasmaPauseRelativeLimit (Lower limit is to prevent outer boundary area
+    ! from being considered plasmasphere when the saturated density is low).
     ! TypePlasmapause='absolute': the density is at least PlasmaPauseDensity.
 
     real, intent(in) :: Density, rEq, Volume
@@ -797,8 +800,9 @@ contains
 
     DensitySat    = 1.e6*10.0**(-0.3145*rEq + 3.9043)
     DensityTrough = NTro/Volume
-    is_plasmasphere = Density >= sqrt(DensitySat*DensityTrough) .or. &
-      DensityTrough >= 0.5*DensitySat 
+    is_plasmasphere = Density >= PlasmaPauseRelativeLimit .and. &
+         (Density >= 0.5*sqrt(DensitySat*DensityTrough) .or. &
+         DensityTrough >= 0.5*DensitySat)
 
   end function is_plasmasphere
 
