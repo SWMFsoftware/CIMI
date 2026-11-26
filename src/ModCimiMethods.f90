@@ -2165,7 +2165,7 @@ subroutine lossconeIM
   integer :: iLow_I(nm), iPrecipBin_I(nm)
   ! Pass_I/PassMax store number of passes per substep
   real :: f2SubNew_I(nm), f2SubOld_I(nm), newEnergy, egrid(neng+1, nspec), &
-       PassMax, dNumber, x_I(nm), ConeSub_I(nm), dE_I(nm), dN_I(nm), &
+       PassMax, dNumber, Pass_I(nm), ConeSub_I(nm), dE_I(nm), dN_I(nm), &
        wLow_I(nm), wPrecipBin_I(nm)
   logical :: IsLost_I(nm), IsRemapped_I(nm)
   !----------------------------------------------------------------------------
@@ -2231,7 +2231,7 @@ subroutine lossconeIM
       end do
 
       nSub = max(1, ceiling(PassMax/SubstepPassMax))
-      where (IsLost_I) ConeSub_I = exp(-x_I/nSub)
+      where (IsLost_I) ConeSub_I = exp(-Pass_I/nSub)
 
       f2SubOld_I = f2(i,j,:,k,n)
       do iSub = 1, nSub
