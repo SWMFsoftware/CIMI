@@ -2151,112 +2151,129 @@ subroutine lossconeIM
   ! Calculate the change of f2 due to lossconeIM loss
 
   use ModCimi, ONLY: MinLonPar,MaxLonPar, nspec, np, nt, nm, nk, neng, energy,&
-        precipEnergyLoss, precipNumberLoss, f2
-  use ModCimiTrace, ONLY: UsePrecipEnergyLoss, ionization, ekev, alscone, iba
+        precipEnergyLoss, precipNumberLoss, f2, dt
+  use ModCimiTrace, ONLY: UsePrecipEnergyLoss, ionization, ekev, alscone, iba,&
+        Tbounce
   use ModCimiGrid, ONLY: d4Element_C
 
   implicit none
 
-  integer:: n, i, j, k, m, m2, iLow, iHigh
-  real :: newf2(nm), newEnergy, weightLow, weightHigh, egrid(neng+1, nspec)
+  ! Number of passes through atmosphere per substep
+  real, parameter :: SubstepPassMax = 0.1
+
+  integer:: n, i, j, k, m, m2, iLow, nSub, iSub
+  integer :: iLow_I(nm), iPrecipBin_I(nm)
+  ! Pass_I/PassMax store number of passes per substep
+  real :: f2SubNew_I(nm), f2SubOld_I(nm), newEnergy, egrid(neng+1, nspec), &
+       PassMax, dNumber, x_I(nm), ConeSub_I(nm), dE_I(nm), dN_I(nm), &
+       wLow_I(nm), wPrecipBin_I(nm)
+  logical :: IsLost_I(nm), IsRemapped_I(nm)
   !----------------------------------------------------------------------------
   egrid(1:neng,:) = energy(1:neng,:)
   egrid(neng+1,:) = 1e10
   precipEnergyLoss(:,MinLonPar:MaxLonpar,:,:) = 0.0
   precipNumberLoss(:,MinLonPar:MaxLonpar,:,:) = 0.0
   if (UsePrecipEnergyLoss) then
+    ! Substep through each atmosphere pass/energy loss
     do k=1,nk; do j = MinLonPar,MaxLonPar; do i=1,iba(j); do n=1,nspec
-      newf2 = 0
-      Minv: do m=1,nm
-        if (ionization(i,j,m,k,n) <= 0.0) then
-          newf2(m) = newf2(m) + f2(i,j,m,k,n)
-          cycle Minv
-        end if
+      ! Skip bins with bounce point outside atmosphere
+      IsLost_I = ionization(i,j,1:nm,k,n) > 0.0 .and. &
+           alscone(i,j,1:nm,k,n) < 1.0
+      if (.not.any(IsLost_I)) CYCLE
+
+      ! set grid dependent variables for remapping
+      Pass_I = 0.0
+      ConeSub_I = 1.0
+      PassMax = 0.0
+      do m = 1, nm
+        if (.not.IsLost_I(m)) CYCLE
+        Pass_I(m) = dt/Tbounce(i,j,m,k,n)
+        PassMax = max(PassMax, Pass_I(m))
+
         ! new energy is fraction of original energy
-        newEnergy = ekev(i,j,m,k,n) * &
-            (1 - ionization(i,j,m,k,n))
-        ! reinterpolate f2 grid based on new energy grid assuming that
-        ! pitch angle does not change, meaning that only the 
-        ! m invariant grid is changing
-
-        ! This flux always stays put
-        ! Note that more flux will still get added to newf2(m) if ionization
-        ! is close to 0
-        newf2(m) = newf2(m) + f2(i,j,m,k,n) * alscone(i,j,m,k,n)
-        
-        if (newEnergy >= ekev(i,j,1,k,n)) then
-          mInvScan: do m2 = 1, nm-1
-            if (newEnergy >= ekev(i,j,m2,k,n) .and. &
-                newEnergy < ekev(i,j,m2+1,k,n)) then
-              iLow = m2; iHigh = m2 + 1
-              exit mInvScan
-            else if (m2 == nm-1) then
-              ! Handle edge case that should never happen just in case
-              iLow = nm - 1
-              iHigh = nm  
-            end if
-          end do mInvScan
-
-          weightLow  = (newEnergy - ekev(i,j,iLow,k,n)) / &
-                      (ekev(i,j,iHigh,k,n) - ekev(i,j,iLow,k,n))
-          weightHigh = 1. - weightLow
-          weightLow  = weightLow  * (1 - alscone(i,j,m,k,n))
-          weightHigh = weightHigh * (1 - alscone(i,j,m,k,n))
-
-          newf2(iLow)  = newf2(iLow)  + weightLow  * f2(i,j,m,k,n)
-          newf2(iHigh) = newf2(iHigh) + weightHigh * f2(i,j,m,k,n)
-        end if
-        
-        ! if below lowest energy bin, add precip losses to lowest bin
-        if (ekev(i,j,m,k,n) < energy(1,n)) then
-          precipEnergyLoss(i,j,1,n) = precipEnergyLoss(i,j,1,n) + &
-              f2(i,j,m,k,n) * (1 - alscone(i,j,m,k,n)) * &
-              (newEnergy - ekev(i,j,m,k,n)) * d4Element_C(i,m,k,n)
-          precipNumberLoss(i,j,1,n) = precipNumberLoss(i,j,1,n) - &
-              f2(i,j,m,k,n) * (1-alscone(i,j,m,k,n)) * &
-              ionization(i,j,m,k,n) * d4Element_C(i,m,k,n)
+        newEnergy = ekev(i,j,m,k,n)*(1 - ionization(i,j,m,k,n))
+        ! Check if new energy will stay on grid or is fully lost
+        IsRemapped_I(m) = newEnergy >= ekev(i,j,1,k,n)
+        if (IsRemapped_I(m)) then
+          ! ekev(i,j,iLow,k,n) <= newEnergy < ekev(i,j,iLow+1,k,n)
+          iLow = 1
+          do while (iLow < nm-1 .and. newEnergy >= ekev(i,j,iLow+1,k,n))
+            iLow = iLow + 1
+          end do
+          iLow_I(m) = iLow
+          wLow_I(m) = (ekev(i,j,iLow+1,k,n) - newEnergy) / &
+               (ekev(i,j,iLow+1,k,n) - ekev(i,j,iLow,k,n))
+          ! Energy deposited (negative) and ionization weighted number
+          dE_I(m) = newEnergy - ekev(i,j,m,k,n)
+          dN_I(m) = ionization(i,j,m,k,n)
         else
-          ! Otherwise, loop through energy bins to find where to add losses
-          SavePrecip: do m2 = 1, neng
-            if (ekev(i,j,m,k,n) >= energy(m2,n) .and. &
-                ekev(i,j,m,k,n) < energy(m2+1,n)) then
-              weightLow = (ekev(i,j,m,k,n) - energy(m2,n)) / &
-                  (energy(m2+1,n) - energy(m2,n))
-              weightHigh = 1. - weightLow
-              ! Add precip losses to energy bins that border current energy
-              ! Energy losses = f2 * (1-alscone) * (newEnergy-ekev) which is 
-              ! equivalent to f2 * (1-alscone) * ionization * ekev
-              ! Number losses = - f2 * (1-alscone) * ionization
-              ! Both values are negative
-              precipEnergyLoss(i,j,m2,n) = precipEnergyLoss(i,j,m2,n) + &
-                  f2(i,j,m,k,n) * (1-alscone(i,j,m,k,n)) * &
-                  (newEnergy - ekev(i,j,m,k,n)) * weightLow * &
-                  d4Element_C(i,m,k,n)
-              precipEnergyLoss(i,j,m2+1,n) = precipEnergyLoss(i,j,m2+1,n) + &
-                  f2(i,j,m,k,n) * (1-alscone(i,j,m,k,n)) * &
-                  (newEnergy - ekev(i,j,m,k,n)) * weightHigh * &
-                  d4Element_C(i,m,k,n)
-              precipNumberLoss(i,j,m2,n) = precipNumberLoss(i,j,m2,n) - &
-                  f2(i,j,m,k,n) * (1-alscone(i,j,m,k,n)) * &
-                  ionization(i,j,m,k,n) * weightLow * d4Element_C(i,m,k,n)
-              precipNumberLoss(i,j,m2+1,n) = precipNumberLoss(i,j,m2+1,n) - &
-                  f2(i,j,m,k,n) * (1-alscone(i,j,m,k,n)) * &
-                  ionization(i,j,m,k,n) * weightHigh * d4Element_C(i,m,k,n)
-              exit SavePrecip
-            end if
-          end do SavePrecip 
+          ! Falls below the M grid: removed, so all of its energy is deposited
+          dE_I(m) = -ekev(i,j,m,k,n)
+          dN_I(m) = 1.0
         end if
-        ! Also add precip losses to summed value
-        precipEnergyLoss(i,j,neng+2,n) = precipEnergyLoss(i,j,neng+2,n) + &
-            f2(i,j,m,k,n) * (1-alscone(i,j,m,k,n)) * &
-            (newEnergy - ekev(i,j,m,k,n)) * d4Element_C(i,m,k,n)
-        precipNumberLoss(i,j,neng+2,n) = precipNumberLoss(i,j,neng+2,n) - &
-            f2(i,j,m,k,n) * (1-alscone(i,j,m,k,n)) * ionization(i,j,m,k,n) &
-            * d4Element_C(i,m,k,n)
-      end do Minv
-      f2(i,j,:,k,n) = newf2(:)
-    enddo; enddo; enddo; enddo;
-    return 
+
+        ! Partition energy loss bins for precipitation output
+        if (ekev(i,j,m,k,n) < energy(1,n)) then
+          iPrecipBin_I(m) = 1
+          wPrecipBin_I(m) = 1.0
+        else if (ekev(i,j,m,k,n) >= energy(neng,n)) then
+          iPrecipBin_I(m) = neng + 1
+          wPrecipBin_I(m) = 1.0
+        else
+          m2 = 1
+          do while (ekev(i,j,m,k,n) >= egrid(m2+1,n))
+            m2 = m2 + 1
+          end do
+          iPrecipBin_I(m) = m2
+          wPrecipBin_I(m) = (egrid(m2+1,n) - ekev(i,j,m,k,n)) / &
+               (egrid(m2+1,n) - egrid(m2,n))
+        end if
+      end do
+
+      nSub = max(1, ceiling(PassMax/SubstepPassMax))
+      where (IsLost_I) ConeSub_I = exp(-x_I/nSub)
+
+      f2SubOld_I = f2(i,j,:,k,n)
+      do iSub = 1, nSub
+        f2SubNew_I = f2SubOld_I
+        do m = 1, nm
+          if (.not.IsLost_I(m)) CYCLE
+          ! Particles that pass through the atmosphere in this sub-step
+          dNumber = f2SubOld_I(m)*(1 - ConeSub_I(m))
+          f2SubNew_I(m) = f2SubNew_I(m) - dNumber
+          if (IsRemapped_I(m)) then
+            ! Remap particles conservatively
+            iLow = iLow_I(m)
+            f2SubNew_I(iLow)   = f2SubNew_I(iLow)   + wLow_I(m)*dNumber &
+                 *d4Element_C(i,m,k,n)/d4Element_C(i,iLow,k,n)
+            f2SubNew_I(iLow+1) = f2SubNew_I(iLow+1) + (1 - wLow_I(m))*dNumber &
+                 *d4Element_C(i,m,k,n)/d4Element_C(i,iLow+1,k,n)
+          end if
+
+          ! Track Precipitation loss
+          dNumber = dNumber*d4Element_C(i,m,k,n)
+          m2 = iPrecipBin_I(m)
+          precipEnergyLoss(i,j,m2,n) = precipEnergyLoss(i,j,m2,n) + &
+               wPrecipBin_I(m)*dNumber*dE_I(m)
+          precipNumberLoss(i,j,m2,n) = precipNumberLoss(i,j,m2,n) - &
+               wPrecipBin_I(m)*dNumber*dN_I(m)
+          if (wPrecipBin_I(m) < 1.0) then
+            precipEnergyLoss(i,j,m2+1,n) = precipEnergyLoss(i,j,m2+1,n) + &
+                 (1 - wPrecipBin_I(m))*dNumber*dE_I(m)
+            precipNumberLoss(i,j,m2+1,n) = precipNumberLoss(i,j,m2+1,n) - &
+                 (1 - wPrecipBin_I(m))*dNumber*dN_I(m)
+          end if
+          ! Sum across all precipitation for total loss
+          precipEnergyLoss(i,j,neng+2,n) = precipEnergyLoss(i,j,neng+2,n) + &
+               dNumber*dE_I(m)
+          precipNumberLoss(i,j,neng+2,n) = precipNumberLoss(i,j,neng+2,n) - &
+               dNumber*dN_I(m)
+        end do
+        f2SubOld_I = f2SubNew_I
+      end do
+      f2(i,j,:,k,n) = f2SubOld_I
+    enddo; enddo; enddo; enddo
+    return
 
   end if
 
