@@ -482,9 +482,9 @@ contains
 ! ************************************************************************
 !                        find_ompe_index       
 !
-! Subroutine finds indices of closest ompe  (nearest neighbor)
+! Find weights for linear interpolation of ompe
 ! ************************************************************************
-subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
+subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
   use ModCimiGrid,  ONLY: ir=>np,ip=>nt,ik=>nk
   use ModCimiTrace, ONLY: iba
   use CIMI_waves,   ONLY: ompe
@@ -494,40 +494,25 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
   ! Inputs
   real, dimension(:), intent(in) :: OmpeTab ! tabulated fpe/fce grid
   integer, intent(in) :: iOmpeTab ! dimension of tabulated fpe/fce grid
-  ! Output
-  integer, dimension(ir,ip), intent(out) :: iompe ! index of selected 
-                                                  !  fpe/fce grid point
+  ! Outputs
+  integer, dimension(ir,ip), intent(out) :: iompe ! lower bracketing row
+  real,    dimension(ir,ip), intent(out) :: wompe ! weight of row iompe+1
   ! Locals
   real :: ompe1
   integer :: i,j,iompe1
 
-  iompe1=0
-  
+  iompe=1
+  wompe=0.
   do j=MinLonPar,MaxLonPar ! start of j
      do i=1,iba(j)         ! start of i
         ompe1=ompe(i,j)                         ! fpe/fce
-        ! Find the largest table index that doesn't exceed CIMI fpe/fce
         call locate1(OmpeTab,iOmpeTab,ompe1,iompe1,'find_ompe_index')
-        ! If the index is 0 set it to 1 because the table doesn't have a 0
-        if (iompe1.eq.0) iompe1=1
-        if (iompe1.lt.iOmpeTab) then
-            ! Now check which of the two points is actually closer
-            if((OmpeTab(iompe1+1)-ompe1).lt.(ompe1-OmpeTab(iompe1))) then
-                iompe1=iompe1+1 ! higher one closer so bump up by one
-            endif
+        iompe1=max(1,min(iOmpeTab-1,iompe1))
             iompe(i,j)=iompe1
-        else
-            ! If we're outside the range of the table use the max index
-            iompe(i,j)=iOmpeTab
-        endif
+        wompe(i,j)=max(0.,min(1.,&
+             (ompe1-OmpeTab(iompe1))/(OmpeTab(iompe1+1)-OmpeTab(iompe1))))
      enddo              ! end of i
   enddo                 ! end of j
-
-  do j=MinLonPar,MaxLonPar ! start of j
-     do i=1,iba(j)         ! start of i
-        if (iompe(i,j).le.0) write(*,*) i,j,ompe(i,j),OmpeTab(:)
-     enddo
-  enddo
 
   end subroutine find_ompe_index
 !*****************************************************************************
@@ -1046,11 +1031,13 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
   use ModCimiTrace, only: iba
   implicit none
 
-  integer,dimension(ir,ip) :: icfpefce0,ihfpefce0 ! index of fpe/fce ratio to use
+  ! lower bracketing fpe/fce table row and weight of the row above it
+  integer,dimension(ir,ip) :: icfpefce0,ihfpefce0
+  real,   dimension(ir,ip) :: wcfpefce0,whfpefce0
   integer :: i,j
 
-  if (UseChorus) call find_ompe_index(cOmpe,icfpefce,icfpefce0)
-  if (UseHiss)   call find_ompe_index(hOmpe,ihfpefce,ihfpefce0)
+  if (UseChorus) call find_ompe_index(cOmpe,icfpefce,icfpefce0,wcfpefce0)
+  if (UseHiss)   call find_ompe_index(hOmpe,ihfpefce,ihfpefce0,whfpefce0)
 
   ! find Lpp(1:nt)
   call find_loc_plasmapause
@@ -1061,12 +1048,12 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
      do i=1,iba(j)
 !(1) chorus outside the plasmasphere
         if (UseChorus.and..not.IsPlasmasphere_C(i,j)) &
-             call interpol_D_coefK_cell(i,j,icfpefce0(i,j),&
+             call interpol_D_coefK_cell(i,j,icfpefce0(i,j),wcfpefce0(i,j),&
              cDqq1(:,:,1:iq,:),cDqq2(:,:,1:iq,:),E_Q2c(:,:,1:iq,:),&
              cLShell,icL,cPa,icPa,TypeChorus,'E_Q2c')
 !(2) hiss inside the plasmasphere
         if (UseHiss.and.IsPlasmasphere_C(i,j)) &
-             call interpol_D_coefK_cell(i,j,ihfpefce0(i,j),&
+             call interpol_D_coefK_cell(i,j,ihfpefce0(i,j),whfpefce0(i,j),&
              hDqq1(:,:,1:iq,:),hDqq2(:,:,1:iq,:),E_Q2h(:,:,1:iq,:),&
              hLShell,ihL,hPa,ihPa,TypeHiss,'E_Q2h')
      enddo
@@ -1081,13 +1068,13 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
 !                         interpol_D_coefK_cell
 !  Helper for interpol_D_coefK: interpolates one (i,j) cell's Dqq1, Dqq2,
 !  E_Q2 from the table pitch angle grid (and L grid for 'BU' tables) to the
-!  K grid, and calculates the jacobian dQ2/dE.
+!  K grid, and calculates the jacobian dQ2/dE. fpe/fce is interpolated linearly
 !
 !  Equivalent to the per-point lintp ('UCLA') / lintp2IM(...,.false.) ('BU')
 !  calls, but the bracketing indices and weights are found once per pitch
 !  angle (and once per cell in L) and applied to all iq energies at once.
 !*****************************************************************************
-  subroutine interpol_D_coefK_cell(i,j,iRow,Dqq1T,Dqq2T,ET,&
+  subroutine interpol_D_coefK_cell(i,j,iRow,w,Dqq1T,Dqq2T,ET,&
        LTab,nL,PaTab,nPa,TypeTable,NameTable)
   use ModNumConst, only: pi=>cPi
   use ModCimiGrid, only: ik=>nk
@@ -1096,16 +1083,19 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
   implicit none
 
   integer,intent(in) :: i,j,iRow,nL,nPa
+  real,intent(in) :: w
   ! tables (L, fpe/fce, Q=1:iq, pitch angle)
   real,intent(in) :: Dqq1T(:,:,:,:),Dqq2T(:,:,:,:),ET(:,:,:,:)
   real,intent(in) :: LTab(:),PaTab(:)
   character(len=*),intent(in) :: TypeTable,NameTable
 
   real a0(0:ik+1),t,tL,dQ(iq)
-  integer k,m,m1,m2,ia,iL,iL1,kBad(2)
+  integer k,m,m1,m2,ia,iL,iL1,iRow1,kBad(2)
 
   dQ(2:iq-1)=VarQ(3:iq)-VarQ(1:iq-2)
   a0(0:ik+1)=asin(y(i,j,0:ik+1))*180./pi
+  ! upper fpe/fce row
+  iRow1=min(iRow+1,size(ET,2))
 
 !(a) L bracket and weight for this cell (clamped, as lintp2IM with .false.)
   iL=1
@@ -1133,14 +1123,13 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
      t=(a0(m)-PaTab(ia))/(PaTab(ia+1)-PaTab(ia))
 !(b) interpolate Dqq1, Dqq2, E_Q2 to y grids
      Dqq1K(i,j,1:iq,m)= &
-          (1.-tL)*((1.-t)*Dqq1T(iL ,iRow,1:iq,ia)+t*Dqq1T(iL ,iRow,1:iq,ia+1)) &
-          +   tL *((1.-t)*Dqq1T(iL1,iRow,1:iq,ia)+t*Dqq1T(iL1,iRow,1:iq,ia+1))
+          (1.-w)*binterp_D(Dqq1T,iRow) + w*binterp_D(Dqq1T,iRow1)
      Dqq2K(i,j,1:iq,m)= &
-          (1.-tL)*((1.-t)*Dqq2T(iL ,iRow,1:iq,ia)+t*Dqq2T(iL ,iRow,1:iq,ia+1)) &
-          +   tL *((1.-t)*Dqq2T(iL1,iRow,1:iq,ia)+t*Dqq2T(iL1,iRow,1:iq,ia+1))
-     E_Q2K(i,j,1:iq,m)= &
-          (1.-tL)*((1.-t)*ET(iL ,iRow,1:iq,ia)+t*ET(iL ,iRow,1:iq,ia+1)) &
-          +   tL *((1.-t)*ET(iL1,iRow,1:iq,ia)+t*ET(iL1,iRow,1:iq,ia+1))
+          (1.-w)*binterp_D(Dqq2T,iRow) + w*binterp_D(Dqq2T,iRow1)
+     Elow=binterp_D(ET,iRow)
+     Ehigh=binterp_D(ET,iRow1)
+     ! This interp in log space
+     E_Q2K(i,j,1:iq,m)=Elo*(Ehi/Elo)**w
   enddo
 
 !(c) sanity checks over the whole cell
@@ -1178,8 +1167,9 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
         write(*,'(10f8.3)') a0
         write(*,*) 'Pa table'
         write(*,'(10f8.3)') PaTab(1:nPa)
-        write(*,*) NameTable//' (iL,iRow,k,:)'
+        write(*,*) NameTable//' (iL,iRow:iRow+1,k,:), w =',w
         write(*,'(1p9E13.5)') ET(iL,iRow,k,:)
+        write(*,'(1p9E13.5)') ET(iL,iRow1,k,:)
         call CON_stop('IM: CIMI dies in '//'interpol_D_coefK')
      endif
   endif
@@ -1203,6 +1193,16 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe)
   dQ2dEK(i,j,1,0:ik+1)=dQ2dEK(i,j,2,0:ik+1)
   dQ2dEK(i,j,iq,0:ik+1)=dQ2dEK(i,j,iq-1,0:ik+1)
 
+  contains
+    !-------------------------------------------------------------------------
+    function binterp_D(Table,iR) result(v)
+      ! bilinear interp for table for single fpe/fce row
+      real,intent(in) :: Table(:,:,:,:)
+      integer,intent(in) :: iR
+      real :: v(iq)
+      v=(1.-tL)*((1.-t)*Table(iL ,iR,1:iq,ia)+t*Table(iL ,iR,1:iq,ia+1)) &
+           +tL *((1.-t)*Table(iL1,iR,1:iq,ia)+t*Table(iL1,iR,1:iq,ia+1))
+    end function binterp_D
   end subroutine interpol_D_coefK_cell
 
 
