@@ -1169,11 +1169,14 @@ subroutine CIMI_set_parameters(NameAction)
     !-------------------------------------------------------------------------
     subroutine PLASMAPAUSE_command
         use ModUtilities, ONLY: CON_stop
-        use ModPlasmasphere, ONLY: PlasmaPauseDensity, TypePlasmapause
+        use ModPlasmasphere, ONLY: PlasmaPauseDensity, TypePlasmapause, &
+             PlasmaPauseRelativeLimit
 
         call read_var('TypePlasmapause',TypePlasmapause, IsLowerCase=.true.)
         select case(TypePlasmapause)
          case('relative')
+            call read_var('PlasmaPauseRelativeLimit [m^-3]', &
+                 PlasmaPauseRelativeLimit)
          case('absolute')
             call read_var('PlasmaPauseDensity [m^-3]',PlasmaPauseDensity)
          case default
