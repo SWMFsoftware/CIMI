@@ -254,8 +254,8 @@ in the Prerun test.
     <option name="mc3"/>
   </parameter>
   <if expr="$TypeLimiter =~ /mc/">
-  <parameter name="BetaLimiter"  type="real"
-	     min="1" max="2" default="2"/>
+    <parameter name="BetaLimiter"  type="real"
+	       min="1" max="2" default="2"/>
   </if>
 	
 #LIMITER
@@ -852,7 +852,7 @@ Sets minimum pressure passed to GM.
 #ELECTRONTEMPERATURERATIO
 1/7.8     ElectronTempRatio
 
-Sets the temperature factor for ions and electrons used when coupling with GM 
+Sets the temperature factor for ions and electrons used when coupling with GM
 by assuming electrons make up the set fraction of the total pressure. Default
 values are shown.
 </command>
@@ -867,7 +867,7 @@ values are shown.
 1       tFactor for species 2
 1/7.8   tFactor for electrons
 
-Allows manual setting of the temperature factors used when coupling with GM, 
+Allows manual setting of the temperature factors used when coupling with GM,
 similar to #ELECTRONTEMPERATURERATIO. The number of input values must be equal
 to the total number of species (number of ion species + 1 for electrons)
 
@@ -888,7 +888,7 @@ When GM Pe is provided, the electron factor is not used and the ion pressure is
 split between the ions only. With multifluid GM each ion temperature comes from 
 its own pressure and only the electron factor is used.
 
-Default values are shown. 
+Default values are shown.
 </command>
 
 <command name="DTSATOUT">
@@ -1037,13 +1037,27 @@ Default is UseStrongDiff is false.
 
 <command name="DIAGONALIZEDDIFFUSION">
   <parameter name="UseDiagDiffusion" type="logical" default="F"/>
-  
+  <if expr="$UseDiagDiffusion">
+    <parameter name="SlopeQ2Max" type="real" min="0" default="2.0"/>
+  </if>
+
 #DIAGONALIZEDDIFFUSION
 T			UseDiagDiffusion
+2.0			SlopeQ2Max
 
 If UseDiagDiffusion is true, use (Q1,Q2) coordinates instead of (a0,E)
 or (M,K) during diffusion calculation, where Q1 = K and Q2 is defined
 to be Q2_min = E and Q2 is obtaind from constant Q2 curve (dQ2 = 0) in
+(a0,E), integrating dE/da0 = DaE/Daa (Albert and Young, 2005).
+Note. UseWaveDiffusion must be true to use this option.
+
+Without limiting the Q2 curves, they can cross, which leads to unphysical
+results. The code will crash if this happens. The SlopeQ2Max parameter limits
+the slope of the curves to prevent them from crossing, and the value at which
+this would happen is dependent on the M and K grids. The higher the slope can
+be put the better, as this includes more of the cross diffusion. 2.0 includes
+most of the cross diffusion and is a relatively safe value.
+
 </command>
 
 <command name="WAVEDIFFUSIONTYPE">

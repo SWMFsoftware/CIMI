@@ -1095,8 +1095,15 @@ subroutine CIMI_set_parameters(NameAction)
     !-------------------------------------------------------------------------
     subroutine DIAGONALIZEDDIFFUSION_command
         use CIMI_waves, ONLY: UseDiagDiffusion
+        use ModDiagDiff, ONLY: SlopeQ2Max
+        use ModUtilities, ONLY: CON_stop
 
         call read_var('UseDiagDiffusion',UseDiagDiffusion)
+        if(UseDiagDiffusion) then
+           call read_var('SlopeQ2Max',SlopeQ2Max)
+           if(SlopeQ2Max < 0.0) call CON_stop( &
+                'IM: #DIAGONALIZEDDIFFUSION SlopeQ2Max must be >= 0')
+        end if
     end subroutine DIAGONALIZEDDIFFUSION_command
     !-------------------------------------------------------------------------
     subroutine WAVEDIFFUSIONTYPE_command

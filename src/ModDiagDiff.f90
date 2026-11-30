@@ -11,7 +11,8 @@
 !  const Q2 curves: dE/da0 = DaE/Daa
 !
 !  D_Q1Q1 = DKK = Daa(dK/da)^2
-!  D_Q2Q2 = (DEE - DaE^2/Daa)(dQ2/dE)^2
+!  D_Q2Q2 = (DEE - 2*s*DaE + s^2*Daa)(dQ2/dE)^2
+!         = (DEE - DaE^2/Daa)(dQ2/dE)^2 where slope is not limited
 ! 
 ! Created by Suk-Bin Kang, NASA/GSFC Geospace Physics Lab, in Jan - Mar 2018.
 !
@@ -34,6 +35,7 @@ module ModDiagDiff
        !!PSD_Q         ,& ! phase space density [#s3/kg3m6] in fixed Q2
        !!PSD_CHTest  ,& !    "   "      " for chorus diffusion test
        !!PSD_HITest  ,& !    "   "      " for chorus diffusion test
+       SlopeQ2Max                    ,&
        UsePitchAngleDiffusionTest    ,&
        UseEnergyDiffusionTest        ,&
        ! subroutines
@@ -100,6 +102,9 @@ module ModDiagDiff
   real, allocatable :: GQ2_IIC(:,:,:,:), Ga_IC(:,:,:), dKdaK_IC(:,:,:), &
        GQ1_IC(:,:,:)
   
+  ! Maximum |dE/da0| of constant Q2 curves (0 = no diffusion)
+  real :: SlopeQ2Max = 2.0
+  
   logical :: UsePitchAngleDiffusionTest=.false.,&
              UseEnergyDiffusionTest=.false.  
   ! Use test_diff.f90 
@@ -131,7 +136,8 @@ contains
          iSourceMapE_IIC(nOverlapMax,ik,ir,MinLon:MaxLon), &
          iTargetMapE_IIC(nOverlapMax,ik,ir,MinLon:MaxLon), &
          OverlapMapE_IIC(nOverlapMax,ik,ir,MinLon:MaxLon), &
-         GQ2_IIC(iq,ik,ir,MinLon:MaxLon), Ga_IC(0:ik+1,ir,MinLon:MaxLon), &
+         GQ2_IIC(iq,0:ik+1,ir,MinLon:MaxLon), &
+         Ga_IC(0:ik+1,ir,MinLon:MaxLon), &
          dKdaK_IC(0:ik+1,ir,MinLon:MaxLon), GQ1_IC(0:ik+1,ir,MinLon:MaxLon))
     
   end subroutine init_diag_diff
@@ -325,7 +331,7 @@ contains
   use CIMI_waves, only: UseChorus, UseHiss,TypeChorus,TypeHiss,&
                      CHpower,HIpower,&
                      Cpower0,Hpower0,BLc0,BLh0
-  use ModCimiTrace, only: iba,bo,bm,ro,tya,y=>sinA
+  use ModCimiTrace, only: iba,bo,bm,ro,tya,y=>sinA,ekev,iw2
   use ModCimi,       ONLY: MinLonPar,MaxLonPar
   !!use diagDiffCoef, only: iq,Dqq1K,PSD_Q,&
   !!                        icfpefce0,ihfpefce0,iLpp
@@ -338,6 +344,7 @@ contains
   real dU_Q1,jac0,Po,cosa,sina
   integer n,i,j,k,m,nel
   logical DoDiff
+  logical,dimension(0:ik+1) :: IsValid
 
 ! (0) Do not calculate diffusion in Q2 when Q1 diffusion is tested
   if (.not.UseEnergyDiffusionTest) then 
@@ -391,10 +398,22 @@ contains
            G_Q1(:)=GQ1_IC(:,i,j)
            do k=1,iq        ! start of k
 !(6) calculate Dq1q1 at each mid-grid point
-              Dqq1g(0:ik+1)=Daa1(k,0:ik+1)*G_a(0:ik+1)*dKda_K(0:ik+1) ! DKK*G_Q1*K2
+              Dqq1g(0:ik+1)=Daa1(k,0:ik+1)*G_a(0:ik+1)*dKda_K(0:ik+1) &
+                   *GQ2_IIC(k,0:ik+1,i,j)
+              G_Q1(0:ik+1)=GQ1_IC(0:ik+1,i,j)*GQ2_IIC(k,0:ik+1,i,j)
               do m=0,ik     ! start of m
                  Dqq1m(m)=0.5*(Dqq1g(m)+Dqq1g(m+1))              ! arithmetic mean
               enddo         ! end of m
+              ! No flux through cells outside CIMI energy grid
+              do m=1,ik
+                 IsValid(m)=E_Q2K(i,j,k,m).ge.ekev(i,j,1,m,nel) .and. &
+                      E_Q2K(i,j,k,m).lt.ekev(i,j,max(2,iw2(m,nel)),m,nel)
+              enddo
+              IsValid(0)=IsValid(1)
+              IsValid(ik+1)=IsValid(ik)
+              do m=0,ik
+                 if (.not.(IsValid(m).and.IsValid(m+1))) Dqq1m(m)=0.
+              enddo
 !(7) Set BTCS (Backward Time and Cetral Space) variables
               do m=1,ik     ! start of k
                  b1(m)=-Dqq1m(m-1)/G_Q1(m)*jac0
@@ -521,14 +540,15 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
                          ihL,ihfpefce,ihEnergy,ihPa,&
                          ckeV,hkeV,&
                          UseChorus, UseHiss
+  use ModCimiGrid, only: MinIonEnergy,MaxIonEnergy,ElectronGridRatio
   implicit none
 
   real :: Qmin,Qmax,rQ
   real,dimension(0:iq+1) ::logEq
   integer :: i,j,k,m
 !(1) Set variable Q2
-  Qmin=1.      ! at k = 1  
-  Qmax=1.e4    ! at k = iq+1
+  Qmin=MinIonEnergy*ElectronGridRatio*0.1  
+  Qmax=MaxIonEnergy*ElectronGridRatio*10.
   rQ=10.**(log10(Qmax/Qmin)/iq)
   VarQ(0)=Qmin/rQ
   do k=1,iq+1
@@ -545,7 +565,8 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
      call interpol_D_coef_single(cDqq20,ckeV,logEq,&
                                  icL,icfpefce,icEnergy,icPa,cDqq2)
      call interpol_D_coef_single(E_Q2c0,ckeV,logEq,&
-                                 icL,icfpefce,icEnergy,icPa,E_Q2c)
+                                 icL,icfpefce,icEnergy,icPa,E_Q2c,&
+                                 IsCurveEnergy=.true.)
   endif
   if (UseHiss) then
      allocate (hDqq1(ihL,ihfpefce,0:iq+1,ihPa))
@@ -556,7 +577,8 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
      call interpol_D_coef_single(hDqq20,hkeV,logEq,&
                                  ihL,ihfpefce,ihEnergy,ihPa,hDqq2)
      call interpol_D_coef_single(E_Q2h0,hkeV,logEq,&
-                                 ihL,ihfpefce,ihEnergy,ihPa,E_Q2h)
+                                 ihL,ihfpefce,ihEnergy,ihPa,E_Q2h,&
+                                 IsCurveEnergy=.true.)
   endif
   end subroutine calc_Q2_only
   
@@ -594,7 +616,7 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
 
 !(1) Set variable Q2
    Qmin=MinIonEnergy*ElectronGridRatio*0.1  
-   Qmax=MaxIonEnergy*ElectronGridRatio*10 
+   Qmax=MaxIonEnergy*ElectronGridRatio*10.
    rQ=10.**(log10(Qmax/Qmin)/iq)
    VarQ(0)=Qmin/rQ
    do k=1,iq+1
@@ -620,7 +642,7 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
 
 !(4) calculate Daa and Dqq2 at the fixed grids of (a0,Q2)
      call DaEtoDQQ(cDaa0,cDEE0,cDaE0,Eq,E_Q2c,VarQ,&
-                   icL,icfpefce,icEnergy,icPa,iq,&
+                   icL,icfpefce,iq,icPa,iq,&
                    cDqq1,cDqq2,'chorus')
   endif
 
@@ -641,7 +663,7 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
 
 !(8) calculate Daa and Dqq2 at the fixed grids of (a0,Q2) for hiss
      call DaEtoDQQ(hDaa0,hDEE0,hDaE0,Eq,E_Q2h,VarQ,&
-                   ihL,ihfpefce,ihEnergy,ihPa,iq,&
+                   ihL,ihfpefce,iq,ihPa,iq,&
                    hDqq1,hDqq2,'hiss')
   endif
 
@@ -684,21 +706,16 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
   real,intent(out) :: E(iL,ifpefce,iEnergy0:iEnergy,iPa)
   character(len=*),intent(in) :: NameWave
   real,allocatable :: da(:),keV1(:),dEda(:,:)
-  real r,dEdam,dEda1
+  real r,dEdam,dEda1,rMin
   integer i,j,k,m,m0,k1,k2,kk,iE
-
-!!! this is a limit on the DaE to Daa ratio which in the future should
-  !!! be a parameter input in PARAM.in. We should also include an offset
-  real, parameter :: DaEtoDaaMax = 0.0
-  real, parameter :: LowEnerLimit = 10.0
-  
   
   iE=iEnergy-iEnergy0+1
 !!!allocate (da(iPa-1))
   allocate (da(iPa))
   allocate (keV1(iE),dEda(iE,iPa))
  
-  r=0.99  ! minimum ratio difference between adjacent grids
+  ! minimum E ratio between adjacent Q2 curves
+  rMin=sqrt(keV(iEnergy0+1)/keV(iEnergy0))
   do m=1,iPa-1
      da(m)=a0(m+1)-a0(m)
   enddo
@@ -719,21 +736,26 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
 
         do m=1,iPa
             do k=1,iE
-            if (Daa(i,j,k+iEnergy0-1,m).ne.0. .and. keV1(k)<LowEnerLimit) then
+            if (Daa(i,j,k+iEnergy0-1,m).ne.0.) then
                 dEda(k,m)=&
                   min(DaE(i,j,k+iEnergy0-1,m)/Daa(i,j,k+iEnergy0-1,m),&
-                      DaEtoDaaMax)
+                      SlopeQ2Max)
                 dEda(k,m)=&
-                  max(dEda(k,m),-1.0*DaEtoDaaMax)
+                  max(dEda(k,m),-1.0*SlopeQ2Max)
             end if
             end do
         end do
            
-        do m=1,iPa
-            dEda(:,m)=dEda(:,m)*keV1(:)
-        enddo
+        ! rk4 in log space ensures positive output
         do k=iEnergy0,iEnergy
-            call rk4(keV(k),da,keV1,a0,dEda(:,:),iE,iPa,E(i,j,k,:))
+            call rk4(log(keV(k)),da,log(keV1),a0,dEda(:,:),iE,iPa,&
+                     E(i,j,k,:))
+            E(i,j,k,:)=exp(E(i,j,k,:))
+        enddo
+        do m=2,iPa
+            do k=iEnergy0+1,iEnergy
+                E(i,j,k,m)=max(E(i,j,k,m),E(i,j,k-1,m)*rMin)
+            enddo
         enddo
 ! make sure E is monotonically increasing
         do m=2,iPa
@@ -747,10 +769,9 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
                                                                 E(i,j,k:k2,1)
                 write(*,'(a,1p2E11.3)') ' E(i,j,k,m),E(i,j,k+1,m) =',&
                                                                 E(i,j,k:k2,m)
-                write(*,'(a,1p2E11.3)') ' DaE/Daa(k,m-1:m) (in keV) =',&
-                                                         dEda(k,m0:m)*keV(k)
-                write(*,'(a,1p2E11.3)') ' DaE/Daa(k+1,m-1:m) (in keV) =',&
-                                                     dEda(k+1,m0:m)*keV(k+1)
+                write(*,'(a,1p2E11.3)') ' DaE/Daa(k,m-1:m) =',dEda(k,m0:m)
+                write(*,'(a,1p2E11.3)') ' DaE/Daa(k+1,m-1:m) =',&
+                                                             dEda(k+1,m0:m)
                 if (E(i,j,k2,m)/E(i,j,k,m).ge.0.97) then
                     !!E(j,k,m)=0.97*E(j,k2,m)
                 else
@@ -795,7 +816,7 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
      real,dimension(iEnergy+2) ::  keVlog,logDaa,logDEE,logDaE
      real,dimension(0:iq+1) :: logE,VarQ2,E2
      real dQ(iq),Daa1,DaE1,DEE1,dQdE,DaE2,DaE2max,Dqq0,&
-          logDaa1,logDaE1,logDEE1
+          logDaa1,logDaE1,logDEE1,Slope
      integer i,j,k,m
 
      Dqq1(:,:,:,:)=0.
@@ -859,7 +880,12 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
                             DaE2=DaE1*DaE1
                             DaE2max=Daa1*DEE1
                             if (DaE2.gt.DaE2max) DaE2=DaE2max
-                            DQQ0=(DaE2max-DaE2)/Daa1
+                            ! slope of the const. Q2 curve (always positive)
+                            Slope=min(sqrt(DaE2)/Daa1,SlopeQ2Max)
+                            ! DEE - 2*s*DaE + s^2*Daa, which is DEE - DaE^2/Daa
+                            ! where the slope is not limited
+                            DQQ0=(DaE2max-DaE2)/Daa1 &
+                                 +Daa1*(sqrt(DaE2)/Daa1-Slope)**2
                             dQdE=dQ(k)/(E(i,j,k+1,m)-E(i,j,k-1,m))
                             ! Dqq2/Q^2 in 1/s
                             Dqq2(i,j,k,m)=DQQ0*dQdE*dQdE*E2(k)/VarQ2(k)
@@ -883,11 +909,13 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
 !                         interpol_D_coef_single
 !  Routine interpolates Daa,DaE,DEE to Q2(m=1) energy grids
 !   where Q2 = E at a0 = a0(m=1)
+!  For energies (IsCurveEnergy=.true.): Values outside the
+!  table the edge curve is scaled with Q2 instead of set to 0 
 !*****************************************************************************
      subroutine interpol_D_coef_single(D,&
                                 keV,logE,&
                                 iL,ifpefce,iEnergy,iPa,&
-                                D0)
+                                D0,IsCurveEnergy)
      use ModCimiUtil, ONLY: lintp1IM
      implicit none
 
@@ -895,26 +923,59 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
      integer,intent(in) :: iL,ifpefce,iEnergy,iPa
      real,dimension(:,:,:,:),intent(in) :: D
      real,intent(in) :: keV(iEnergy),logE(0:iq+1)
+     logical,intent(in),optional :: IsCurveEnergy
      ! Outputs
      real,dimension(iL,ifpefce,0:iq+1,iPa),intent(out) :: D0
      ! Locals
      real,dimension(iEnergy) :: keVlog,logDoo
      real minDoo
+     logical :: IsEnergy
      integer i,j,k,m
 
+     IsEnergy=.false.
+     if (present(IsCurveEnergy)) IsEnergy=IsCurveEnergy
+
      keVlog=log(keV)
-     D0(:,:,:,:)=0.   
+     D0(:,:,:,:)=0.
      do i=1,iL
         do j=1,ifpefce
             do m=1,iPa
+                if (IsEnergy) then
+                   ! ensure good value
+                   logDoo(:)=log(max(D(i,j,:,m),tiny(1.)))
+                   do k=0,iq+1
+                      if (logE(k).le.keVlog(1)) then
+                         ! below the table: scale the lowest curve with Q2
+                         D0(i,j,k,m)=exp(logE(k)+logDoo(1)-keVlog(1))
+                      elseif (logE(k).ge.keVlog(iEnergy)) then
+                         ! above the table: scale the highest curve with Q2
+                         D0(i,j,k,m)=exp(logE(k)+logDoo(iEnergy) &
+                              -keVlog(iEnergy))
+                      else
+                         call lintp1IM(keVlog,logDoo,iEnergy,logE(k),&
+                              D0(i,j,k,m),.false.)
+                         D0(i,j,k,m)=exp(D0(i,j,k,m))
+                      endif
+                   enddo
+                   CYCLE
+                endif
+
+                if (.not.any(D(i,j,:,m).gt.0.)) CYCLE ! skip loop if not needed
                 minDoo=minval(D(i,j,:,m),D(i,j,:,m).gt.0.)
                 minDoo=log(minDoo)
                 logDoo(:)=-115.
                 where(D(i,j,:,m).gt.0.) logDoo(:)=log(D(i,j,:,m))
                 do k=0,iq+1
-                ! linear interpolation
+                    ! linear interpolation in log-log space
                     call lintp1IM(keVlog,logDoo,iEnergy,logE(k),D0(i,j,k,m),&
                                   .true.)
+                    ! cap extrapolation to 10x the edge value
+                    if (logE(k).lt.keVlog(1)) then
+                        D0(i,j,k,m)=min(D0(i,j,k,m),logDoo(1)+log(10.))
+                    elseif (logE(k).gt.keVlog(iEnergy)) then
+                        D0(i,j,k,m)=min(D0(i,j,k,m),&
+                                        logDoo(iEnergy)+log(10.))
+                    endif
                     if (D0(i,j,k,m).ge.minDoo) then
                         D0(i,j,k,m)=exp(D0(i,j,k,m))
                     else
@@ -1089,7 +1150,7 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
   real,intent(in) :: LTab(:),PaTab(:)
   character(len=*),intent(in) :: TypeTable,NameTable
 
-  real a0(0:ik+1),t,tL,dQ(iq)
+  real a0(0:ik+1),t,tL,dQ(iq),Elow(iq),Ehigh(iq)
   integer k,m,m1,m2,ia,iL,iL1,iRow1,kBad(2)
 
   dQ(2:iq-1)=VarQ(3:iq)-VarQ(1:iq-2)
@@ -1122,14 +1183,15 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
      enddo
      t=(a0(m)-PaTab(ia))/(PaTab(ia+1)-PaTab(ia))
 !(b) interpolate Dqq1, Dqq2, E_Q2 to y grids
+     ! Do all interp in log space for accuracy
      Dqq1K(i,j,1:iq,m)= &
-          (1.-w)*binterp_D(Dqq1T,iRow) + w*binterp_D(Dqq1T,iRow1)
+          blend_logD(binterp_D(Dqq1T,iRow), binterp_D(Dqq1T,iRow1), w)
      Dqq2K(i,j,1:iq,m)= &
-          (1.-w)*binterp_D(Dqq2T,iRow) + w*binterp_D(Dqq2T,iRow1)
+          blend_logD(binterp_D(Dqq2T,iRow), binterp_D(Dqq2T,iRow1), w)
      Elow=binterp_D(ET,iRow)
      Ehigh=binterp_D(ET,iRow1)
      ! This interp in log space
-     E_Q2K(i,j,1:iq,m)=Elo*(Ehi/Elo)**w
+     E_Q2K(i,j,1:iq,m)=Elow*(Ehigh/Elow)**w
   enddo
 
 !(c) sanity checks over the whole cell
@@ -1175,12 +1237,12 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
   endif
 
 !(d) assign Dqq1, Dqq2, where <1 deg and >89 deg
-  do m=0,m1
+  do m=0,m1-1
      Dqq1K(i,j,:,m)=Dqq1K(i,j,:,m1)
      Dqq2K(i,j,:,m)=Dqq2K(i,j,:,m1)
-     E_Q2K(i,j,:,m)=VarQ(1:iq)
+     E_Q2K(i,j,:,m)=E_Q2K(i,j,:,m1)
   enddo         ! end of m
-  do m=m2,ik+1
+  do m=m2+1,ik+1
      Dqq1K(i,j,:,m)=Dqq1K(i,j,:,m2)
      Dqq2K(i,j,:,m)=Dqq2K(i,j,:,m2)
      E_Q2K(i,j,:,m)=E_Q2K(i,j,:,m2)
@@ -1196,13 +1258,35 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
   contains
     !-------------------------------------------------------------------------
     function binterp_D(Table,iR) result(v)
-      ! bilinear interp for table for single fpe/fce row
+      ! bilinear interp in log space for single fpe/fce row
       real,intent(in) :: Table(:,:,:,:)
       integer,intent(in) :: iR
       real :: v(iq)
-      v=(1.-tL)*((1.-t)*Table(iL ,iR,1:iq,ia)+t*Table(iL ,iR,1:iq,ia+1)) &
-           +tL *((1.-t)*Table(iL1,iR,1:iq,ia)+t*Table(iL1,iR,1:iq,ia+1))
+      real :: Corner_I(4), Weight_I(4)
+      integer :: kq
+      Weight_I = [(1.-tL)*(1.-t), (1.-tL)*t, tL*(1.-t), tL*t]
+      do kq=1,iq
+         Corner_I = [Table(iL ,iR,kq,ia), Table(iL ,iR,kq,ia+1), &
+                     Table(iL1,iR,kq,ia), Table(iL1,iR,kq,ia+1)]
+         if (all(Corner_I > 0. .or. Weight_I <= 0.)) then
+            v(kq)=exp(sum(Weight_I*log(max(Corner_I,tiny(1.)))))
+         else
+            v(kq)=sum(Weight_I*Corner_I)
+         endif
+      enddo
     end function binterp_D
+    !-------------------------------------------------------------------------
+    function blend_logD(Dlow,Dhigh,wHigh) result(v)
+      ! interpolate between fpe/fce rows in log space, preventing negatives/nans
+      real,intent(in) :: Dlow(iq), Dhigh(iq), wHigh
+      real :: v(iq)
+      where ((Dlow > 0. .or. wHigh >= 1.) .and. (Dhigh > 0. .or. wHigh <= 0.))
+         v=exp((1.-wHigh)*log(max(Dlow,tiny(1.))) &
+              + wHigh*log(max(Dhigh,tiny(1.))))
+      elsewhere
+         v=(1.-wHigh)*Dlow + wHigh*Dhigh
+      end where
+    end function blend_logD
   end subroutine interpol_D_coefK_cell
 
 
@@ -1406,8 +1490,7 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
         call set_map_q_cell(i,j,nel)
         call set_map_e_cell(i,j,nel,E02,EdgeM_I)
 
-        ! Jacobian G_Q2 for diffuse_Q2
-        do m=1,ik
+        do m=0,ik+1
            GQ2_IIC(:,m,i,j)=(E_Q2K(i,j,1:iq,m)+E0) &
                 *sqrt(E_Q2K(i,j,1:iq,m)*(E_Q2K(i,j,1:iq,m)+E02)) &
                 /dQ2dEK(i,j,1:iq,m)*VarQ(1:iq)
@@ -1437,18 +1520,20 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
 !  Find mapping coefficients for each cell for MapPSDtoQ
 !*****************************************************************************
   subroutine set_map_q_cell(i,j,nel)
-  use ModCimiTrace, only: ekev
+  use ModCimiTrace, only: ekev,iw2
   implicit none
   integer,intent(in) :: i,j,nel
 
   real ekev0(iw),logEkeV(iw),x1,d
-  integer m,k,k1,k2,jb
+  integer m,k,k1,k2,jb,nTop
   !---------------------------------------------------------------------------
   do m=1,ik
+     ! only go up to valid M cells (iw2)
+     nTop=max(2,iw2(m,nel))
      ekev0(:)=ekev(i,j,1:iw,m,nel)
      logEkeV(:)=log(ekev0)
-     call locate1(E_Q2K(i,j,:,m),iq,ekev0(1 ),k1,'mapPSDtoQ')
-     call locate1(E_Q2K(i,j,:,m),iq,ekev0(iw),k2,'mapPSDtoQ')
+     call locate1(E_Q2K(i,j,:,m),iq,ekev0(1   ),k1,'mapPSDtoQ')
+     call locate1(E_Q2K(i,j,:,m),iq,ekev0(nTop),k2,'mapPSDtoQ')
      k1=k1+1
      call check_increasing(logEkeV,iw,'mapPSDtoQ')
      kRangeMapQ_IIC(1,m,i,j)=k1
@@ -1458,9 +1543,9 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
      do k=k1,k2
         x1=log(E_Q2K(i,j,k,m))
         if (x1.lt.logEkeV(1))  x1=logEkeV(1)
-        if (x1.gt.logEkeV(iw)) x1=logEkeV(iw)
+        if (x1.gt.logEkeV(nTop)) x1=logEkeV(nTop)
         if (x1.le.logEkeV(jb)) jb=1      ! x decreased: restart the search
-        do while (jb.lt.iw-1 .and. x1.gt.logEkeV(jb+1))
+        do while (jb.lt.nTop-1 .and. x1.gt.logEkeV(jb+1))
            jb=jb+1
         enddo
         ! logEkeV(jb) < x1 <= logEkeV(jb+1) (jb=1 if x1 <= logEkeV(1))
@@ -1487,21 +1572,23 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
 !*****************************************************************************
   subroutine set_map_e_cell(i,j,nel,E02,EdgeM_I)
   use ModCimiInitialize, only: xmm
-  use ModCimiTrace, only: ekev
+  use ModCimiTrace, only: ekev,iw2
   implicit none
   integer,intent(in) :: i,j,nel
   real,intent(in) :: E02,EdgeM_I(0:iw)
 
   real EdgeQ_I(0:iq),MperP2,EdgeLow,EdgeHigh
-  integer m,iSource,iTarget,l
+  integer m,iSource,iTarget,l,nTop
   !---------------------------------------------------------------------------
   do m=1,ik
+     ! map changes back only to the valid M cells (up to iw2) of this K
+     nTop=max(2,iw2(m,nel))
      MperP2=xmm(iw,nel)/(ekev(i,j,iw,m,nel)*(ekev(i,j,iw,m,nel)+E02))
      call calc_q_edges(E_Q2K(i,j,1:iq,m),iq,E02,MperP2,EdgeQ_I)
      l=0
      iSource=1
      iTarget=1
-     do while (iSource.le.iq .and. iTarget.le.iw)
+     do while (iSource.le.iq .and. iTarget.le.nTop)
         EdgeLow=max(EdgeQ_I(iSource-1),EdgeM_I(iTarget-1))
         EdgeHigh=min(EdgeQ_I(iSource),  EdgeM_I(iTarget))
         if (EdgeHigh.gt.EdgeLow) then
