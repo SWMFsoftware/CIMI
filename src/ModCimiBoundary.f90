@@ -59,15 +59,22 @@ contains
     use ModCimiTrace,  ONLY: irm, iba
     use ModConst, ONLY: cProtonMass
     integer :: iSpecies, iLon, iLat, jLat, iLonGlobal
-    real, parameter :: cJouleToEv=6.2415e18  
+    real, parameter :: cJouleToEv=6.2415e18
     real :: FactorTotalDens
     integer :: ib1
+
+    ! Variables to split 
+    real :: ElectronFrac, TempCoef_I(nSpec), WeightSum
     !---------------------------------------------------------------------------
 
-    ! If using separate GM electron pressure, all values should just be passed
-    ! without any temperature partitioning
-    if (UsePeGm) tFactor_I = 1.0
-    
+    if (UsePeGm) then
+       ! Don't take electron pressure from ion pressure with Pe
+       ElectronFrac = 0.0
+    else
+       ! Different from before, now normalizes to 1 from electrons + spec 1 (H+)
+       ElectronFrac = tFactor_I(nSpec)/(tFactor_I(1) + tFactor_I(nSpec))
+    end if
+
     !set boundary density and temperature inside irm
     if (UseTotalRhoGm &
          .and. .not. UseMultiRhoGm &
@@ -80,6 +87,12 @@ contains
      ! n_total = Rho_MHD/sum(m_i*dfactor_i)
      ! FactorTotalDens = sum(m_i*dfactor_i)
      FactorTotalDens = sum(dFactor_I(1:nSpec-1)*amu_I(1:nSpec-1))
+
+     ! Split total pressure based on temperature factors
+     WeightSum = sum(dFactor_I(1:nSpec-1)*tFactor_I(1:nSpec-1))
+     TempCoef_I(1:nSpec-1) = tFactor_I(1:nSpec-1)*(1 - ElectronFrac)/WeightSum
+     TempCoef_I(nSpec) = ElectronFrac/dFactor_I(nSpec)
+
      do iSpecies = 1, nSpec
         do iLon=MinLonPar,MaxLonPar
            iLonGlobal = MinLonGlobal + iLon - 1
@@ -93,13 +106,13 @@ contains
               Den_CI(iLat,iLon,iSpecies) = dFactor_I(iSpecies) * &
                    StateBmin_IIV(jLat,iLonGlobal,TotalRho_)&
                    /(cProtonMass * FactorTotalDens)
-              Temp_CI(iLat,iLon,iSpecies) = tFactor_I(iSpecies) * &
+              Temp_CI(iLat,iLon,iSpecies) = TempCoef_I(iSpecies) * &
                    StateBmin_IIV(jLat,iLonGlobal,TotalP_) &
                    * cProtonMass * FactorTotalDens &
                    / StateBmin_IIV(jLat,iLonGlobal,TotalRho_) &
                    * cJouleToEv
               if(UseTotalPparGm) then
-                 Temppar_CI(iLat,iLon,iSpecies) = tFactor_I(iSpecies) * &
+                 Temppar_CI(iLat,iLon,iSpecies) = TempCoef_I(iSpecies) * &
                       StateBmin_IIV(jLat,iLonGlobal,TotalPpar_) &
                       * cProtonMass * FactorTotalDens &
                       / StateBmin_IIV(jLat,iLonGlobal,TotalRho_) &
@@ -131,15 +144,17 @@ contains
            ! set electron density
            Den_CI(iLat,iLon,nSpec) = sum(Den_CI(iLat,iLon,1:nSpec-1))
            
-           ! set temperatures
-           Temp_CI(iLat,iLon,1:nSpec) = tFactor_I(1:nSpec) * &
+           ! split total pressure based on temperature factors and MS densities
+           WeightSum = sum(tFactor_I(1:nSpec-1)*Den_CI(iLat,iLon,1:nSpec-1))
+           TempCoef_I(1:nSpec-1) = &
+                tFactor_I(1:nSpec-1)*(1 - ElectronFrac)/WeightSum
+           TempCoef_I(nSpec) = ElectronFrac/Den_CI(iLat,iLon,nSpec)
+           Temp_CI(iLat,iLon,1:nSpec) = TempCoef_I(1:nSpec) * &
                 StateBmin_IIV(jLat,iLonGlobal,TotalP_)  &
-                /(Den_CI(iLat,iLon,nSpec)) &
                 * cJouleToEv
            if(UseTotalPparGm) then
-              Temppar_CI(iLat,iLon,1:nSpec) = tFactor_I(1:nSpec) * &
+              Temppar_CI(iLat,iLon,1:nSpec) = TempCoef_I(1:nSpec) * &
                    StateBmin_IIV(jLat,iLonGlobal,TotalPpar_) &
-                   / (Den_CI(iLat,iLon,nSpec)) &
                    * cJouleToEv
            else
               Temppar_CI(iLat,iLon,1:nSpec) = Temp_CI(iLat,iLon,1:nSpec)
