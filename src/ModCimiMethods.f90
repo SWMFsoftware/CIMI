@@ -67,7 +67,8 @@ subroutine cimi_run(delta_t)
        CIMIboundary, Outputboundary, cimi_set_boundary_f2
   use ModMpi
   use CIMI_waves, ONLY:	UseDiagDiffusion, UseWaves,&
-                       TypeChorus,TypeHiss,UseKpIndex, ReadDiffCoef, WavePower
+                       TypeChorus,TypeHiss,UseKpIndex, ReadDiffCoef, WavePower,&
+                       UsePitchAngleDiffusion, UseEnergyDiffusion
   use ModImIndices, ONLY:   interpolate_ae,&
        UseAeKyoto,UseKpApF107IndicesFile,get_im_indices_Kp
   use ModCoupleSami, ONLY:	DoCoupleSami
@@ -498,13 +499,17 @@ subroutine cimi_run(delta_t)
            call mapPSDtoE
            call timing_stop('cimi_mapPSDtoE')
         else
+           if (UsePitchAngleDiffusion) then
            call timing_start('cimi_Diffuse_aa')
            call diffuse_aa(f2,dt,xjac,iba,iw2)
            call timing_stop('cimi_Diffuse_aa')
+           end if
 
+           if (UseEnergyDiffusion) then
            call timing_start('cimi_Diffuse_EE')
            call diffuse_EE(f2,dt,xmm,xjac,iw2,iba)
            call timing_stop('cimi_Diffuse_EE')
+           end if
         endif
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!

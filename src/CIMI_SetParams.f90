@@ -105,6 +105,8 @@ subroutine CIMI_set_parameters(NameAction)
         call DIAGONALIZEDDIFFUSION_command()
      case('#DIAGDIFFUSIONTEST')
         call DIAGDIFFUSIONTEST_command()
+     case('#WAVEDIFFUSIONTYPE')
+        call WAVEDIFFUSIONTYPE_command()
      case('#ENERGYGRID')
         call ENERGYGRID_command()
      case('#SETENERGYGRID')
@@ -1096,6 +1098,14 @@ subroutine CIMI_set_parameters(NameAction)
 
         call read_var('UseDiagDiffusion',UseDiagDiffusion)
     end subroutine DIAGONALIZEDDIFFUSION_command
+    !-------------------------------------------------------------------------
+    subroutine WAVEDIFFUSIONTYPE_command
+        use CIMI_waves, ONLY: UsePitchAngleDiffusion, UseEnergyDiffusion
+        use ModUtilities, ONLY: CON_stop
+
+        call read_var('UsePitchAngleDiffusion', UsePitchAngleDiffusion)
+        call read_var('UseEnergyDiffusion', UseEnergyDiffusion)
+    end subroutine WAVEDIFFUSIONTYPE_command
     !-------------------------------------------------------------------------
     subroutine DIAGDIFFUSIONTEST_command
         use ModDiagDiff, ONLY: UsePitchAngleDiffusionTest,&

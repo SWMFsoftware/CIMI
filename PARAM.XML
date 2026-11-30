@@ -1018,8 +1018,19 @@ T			UseDiagDiffusion
 If UseDiagDiffusion is true, use (Q1,Q2) coordinates instead of (a0,E)
 or (M,K) during diffusion calculation, where Q1 = K and Q2 is defined
 to be Q2_min = E and Q2 is obtaind from constant Q2 curve (dQ2 = 0) in
-(a0,E), integrating dE/da0 = DaE/Daa Note. UseWaveDiffusion must be
-true to use this option.
+</command>
+
+<command name="WAVEDIFFUSIONTYPE">
+  <parameter name="UsePitchAngleDiffusion" type="logical" default="T"/>
+  <parameter name="UseEnergyDiffusion" type="logical" default="T"/>
+
+#WAVEDIFFUSIONTYPE
+T			UsePitchAngleDiffusion
+T			UseEnergyDiffusion
+
+Choose what wave diffusion components are applied (defaults are shown).
+Setting both to false turns off wave diffusion. This only affects wave 
+diffusion if #DIAGONALIZEDDIFFUSION is false.
 
 </command>
 

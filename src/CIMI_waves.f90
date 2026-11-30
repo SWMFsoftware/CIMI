@@ -57,6 +57,9 @@ Module CIMI_waves
   logical, public :: UseWaves=.false., UseChorus, UseHiss
   logical, public :: UseDiagDiffusion=.true.
 
+  logical, public :: UsePitchAngleDiffusion = .true.
+  logical, public :: UseEnergyDiffusion = .true.
+
   ! dimension of LB chorus & hiss diff coef copied from cimigrid_dim module of
   ! standalone code
   ! dimension of LB chorus & hiss diff coef
