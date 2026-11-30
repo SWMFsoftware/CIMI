@@ -56,7 +56,7 @@ module ModPlasmasphere
   real   , public :: PlasSpinUpTime=86400. !one day
   real   , public :: PlasMinDensity = 1e4 !m-3 = 0.01/cc
   real   , public :: PlasmaPauseDensity = 1e8 !m-3 = 100/cc
-  real   , public :: PlasmaPauseRelativeLimit = 1e7 !m-3 = 10/cc
+  real   , public :: PlasmaPauseRelativeLimit = 5e6 !m-3 = 5/cc
   character(len=8), public :: TypePlasmapause = 'absolute'
 
   public :: is_plasmasphere

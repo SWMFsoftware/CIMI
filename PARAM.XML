@@ -248,18 +248,27 @@ in the Prerun test.
 <commandgroup name="NUMERICAL SCHEME">
 
 <command name="LIMITER">
-  <parameter name="UseMcLimiter" type="logical"
-	     default="F"/>
+  <parameter name="TypeLimiter" type="string" input="select">
+    <option name="superbee" default="T"/>
+    <option name="mc"/>
+    <option name="mc3"/>
+  </parameter>
+  <if expr="$TypeLimiter =~ /mc/">
   <parameter name="BetaLimiter"  type="real"
 	     min="1" max="2" default="2"/>
+  </if>
 	
 #LIMITER
-F			UseMcLimiter
-2			BetaLimiter
+superbee			TypeLimiter
+
+#LIMITER
+mc3
+2.0			BetaLimiter
    
-Set whether or not the MC limiter is used. If it is not, the super bee
-limiter is used. Also set the Beta parameter for the MC limiter.  The
-default value is shown.
+Set what limiter is used. Default is mc3. If TypeLimiter is set to mc or
+mc3, then a BetaLimiter value must be specified. The Beta value must be between
+1.0 and 2.0. 2.0 is recommended as it is the least diffusive.
+mc3 is the recommended limiter as it is third order accurate in smooth regions.
 
 </command>
 
@@ -1040,6 +1049,10 @@ diffusion if #DIAGONALIZEDDIFFUSION is false.
     <option name="relative"/>
     <option name="absolute" default="T"/>
   </parameter>
+  <if expr="$TypePlasmapause eq 'relative'">
+    <parameter name="PlasmaPauseRelativeLimit" type="real" min="0"
+	       default="5e6"/>
+  </if>
   <if expr="$TypePlasmapause eq 'absolute'">
     <parameter name="PlasmaPauseDensity" type="real" min="0"
 	       default="1e8"/>
@@ -1047,6 +1060,7 @@ diffusion if #DIAGONALIZEDDIFFUSION is false.
 
 #PLASMAPAUSE
 relative		TypePlasmapause
+5e6			PlasmaPauseRelativeLimit [m^-3]
 
 #PLASMAPAUSE
 absolute		TypePlasmapause
@@ -1055,8 +1069,11 @@ absolute		TypePlasmapause
 Decide how to determine the plasmapause for wave diffusion. Chorus waves are
 applied outside plasmasphere, hiss waves are applied inside. If TypePlasmapause
 is 'relative', inside the plasmasphere is considered as the region where the
-density is larger than the geometric mean of the minimum/trough and saturated
-plasmasphere densities. This is roughly 100/cc at L=4, and 10/cc at 6.6 Re.
+density is larger than half the geometric mean of the minimum/trough and
+saturated plasmasphere densities. This is roughly 50/cc at L=4, and 5/cc at
+6.6 Re. The density must also be at least PlasmaPauseRelativeLimit 
+(default 5e6 m^-3 = 5/cc) to prevent "plasmasphere" cells at outer boundary.
+
 If TypePlasmapause is 'absolute', inside the plasmasphere is considered as the 
 region where the density is larger than the PlasmaPauseDensity value.
 
