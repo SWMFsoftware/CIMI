@@ -802,6 +802,7 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
                          iL,ifpefce,iEnergy,iPa,iq,&
                          Dqq1,Dqq2,NameWave)
      use ModCimi,       ONLY: MinLonPar,MaxLonPar
+     use ModNumConst,   ONLY: cTiny
      implicit none
 
      ! Inputs
@@ -879,7 +880,7 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
                         else
                             DaE2=DaE1*DaE1
                             DaE2max=Daa1*DEE1
-                            if (DaE2.gt.DaE2max) DaE2=DaE2max
+                            if (DaE2.gt.(1.0 - cTiny)*DaE2max) DaE2=DaE2max
                             ! slope of the const. Q2 curve (always positive)
                             Slope=min(sqrt(DaE2)/Daa1,SlopeQ2Max)
                             ! DEE - 2*s*DaE + s^2*Daa, which is DEE - DaE^2/Daa
@@ -1841,6 +1842,14 @@ subroutine find_ompe_index(OmpeTab,iOmpeTab,iompe,wompe)
 !   Make sure x is inside xx range
     minxx=minval(xx)
     maxxx=maxval(xx)
+    if (x <= minxx .or. x >= maxxx) then
+       if ((xx(n) > xx(1)) .eqv. (x >= maxxx)) then
+          y = yy(n)
+       else
+          y = yy(1)
+       end if
+       RETURN
+    end if
     x1=x
     if (x1.lt.minxx)then
         x1=minxx
