@@ -283,7 +283,8 @@ subroutine lintp3IM(x, y, z, v, nx, ny, nz, x1, y1, z1, v1, DoExtrapolate)
   implicit none
 
   integer, intent(in):: nx, ny, nz
-  real, intent(in):: x(nx),y(ny),z(nz),v(nx,ny,nz)
+  real, intent(in):: x(nx),y(ny),z(nz)
+  real, intent(in):: v(:,:,:)
   real, intent(in):: x1, y1, z1
   logical, intent(in):: DoExtrapolate
   real, intent(out):: v1
