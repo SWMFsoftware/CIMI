@@ -1395,10 +1395,10 @@ contains
        if (iLat <= nLat .and. iLon <= nLon) then
           if(nVar >= 4) then
               ! Put ions
-              Buff_V(1) = Buff_V(1) + w * PreFGlobal(iLat, iLon, neng+2, H_)
+              Buff_V(1) = Buff_V(1) + w * PreFGlobal(iLat, iLon, neng+2, H_) / 2
               Buff_V(2) = Buff_V(2) + w * Eje1Global(iLat, iLon, H_)
               ! Put Electrons
-              Buff_V(3) = Buff_V(3) + w * PreFGlobal(iLat, iLon, neng+2, e_)
+              Buff_V(3) = Buff_V(3) + w * PreFGlobal(iLat, iLon, neng+2, e_) / 2
               Buff_V(4) = Buff_V(4) + w * Eje1Global(iLat, iLon, e_)
           end if
           if(nVar >= 5) then
@@ -1412,10 +1412,10 @@ contains
           if(nVar==(6 + 2 * neng)) then
               ! Put ions
               Buff_V(6:5+neng) = Buff_V(6:5+neng) + w * &
-                      PrePGlobal(iLat, iLon, 1:neng, H_)
+                      PrePGlobal(iLat, iLon, 1:neng, H_) / 2
               ! Put Electrons
               Buff_V(6+neng:5+2*neng) = Buff_V(6+neng:5+2*neng) + w * &
-                      PrePGlobal(iLat, iLon, 1:neng, e_)
+                      PrePGlobal(iLat, iLon, 1:neng, e_) / 2
           else if(nVar >= 4 .and. nVar <= 6) then
             CYCLE
           else
