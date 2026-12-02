@@ -310,6 +310,7 @@ subroutine cimi_run(delta_t)
      IsFirstCall=.false.
   elseif(IsFirstCall .and. IsRestart) then
      ib0(:)=iba(:)
+     eChangeLocal = 0.
      IsFirstCall=.false.
   endif
 
