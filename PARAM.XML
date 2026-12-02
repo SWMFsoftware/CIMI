@@ -1103,7 +1103,7 @@ is 'relative', inside the plasmasphere is considered as the region where the
 density is larger than half the geometric mean of the minimum/trough and
 saturated plasmasphere densities. This is roughly 50/cc at L=4, and 5/cc at
 6.6 Re. The density must also be at least PlasmaPauseRelativeLimit 
-(default 5e6 m^-3 = 5/cc) to prevent "plasmasphere" cells at outer boundary.
+(default 5e6 /m3 = 5/cc) to prevent "plasmasphere" cells at outer boundary.
 
 If TypePlasmapause is 'absolute', inside the plasmasphere is considered as the 
 region where the density is larger than the PlasmaPauseDensity value.
