@@ -2177,8 +2177,6 @@ subroutine lossconeIM
   !----------------------------------------------------------------------------
   egrid(1:neng,:) = energy(1:neng,:)
   egrid(neng+1,:) = 1e10
-  precipEnergyLoss(:,MinLonPar:MaxLonpar,:,:) = 0.0
-  precipNumberLoss(:,MinLonPar:MaxLonpar,:,:) = 0.0
   if (UsePrecipEnergyLoss) then
     ! Substep through each atmosphere pass/energy loss
     do k=1,nk; do j = MinLonPar,MaxLonPar; do i=1,iba(j); do n=1,nspec
@@ -3297,6 +3295,9 @@ subroutine cimi_precip_calc(dsec)
   ! Do same for OpFLC0_ array
   xlel(:,:,:,OpFLC0_,:) = xlel(:,:,:,OpFLC_,:)
   plel(:,:,:,OpFLC0_,:) = plel(:,:,:,OpFLC_,:)
+  ! Reset precip accumulation for next time step
+  precipEnergyLoss(:,MinLonPar:MaxLonPar,:,:) = 0.0
+  precipNumberLoss(:,MinLonPar:MaxLonPar,:,:) = 0.0
 
 end subroutine cimi_precip_calc
 !==============================================================================

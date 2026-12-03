@@ -551,6 +551,7 @@ Module ModCimiTrace
                         alscone(i,j,k,m,n) = &
                            exp(-min(ionization(i,j,k,m,n)*x, 80.))
                    else
+                     ionization(i,j,k,m,n) = 0.
                      if (rmir(i,j,m).le.rc) then
                         alscone(i,j,k,m,n)=0.
                         if (x.le.80.) alscone(i,j,k,m,n)=exp(-x)

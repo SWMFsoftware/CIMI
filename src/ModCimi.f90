@@ -129,6 +129,8 @@ contains
     preP = 0.0
     preF = 0.0
     Eje1 = 0.0
+    precipEnergyLoss = 0.0
+    precipNumberLoss = 0.0
     allocate(flux(np,MinLon:MaxLon,neng,npit,nspec), psd(np,MinLon:MaxLon,nm,nk,nspec), &
         vlEa(np,MinLon:MaxLon,neng,npit,nspec), vpEa(np,MinLon:MaxLon,neng,npit,nspec))
     allocate(vl(0:np,MinLon:MaxLon,nm,nk,nspec), vp(0:np,MinLon:MaxLon,nm,nk,nspec), &
